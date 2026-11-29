@@ -278,8 +278,10 @@ class ArenoWorker:
     def run_rollout_command(self, command: Command) -> list[tuple[int | None, RolloutOutput | None]]:
         """Run one rollout command and continuously refill from queued requests."""
 
-        ctx = get_tp_context()
         payload = command.payload
+        if payload.share_prompt_kv or payload.collect_metrics:
+            return [(command.request_id, self.infer_rollout(payload))]
+        ctx = get_tp_context()
         counts = [len(payload.prompts_by_dp[ctx.dp_rank])]
         request_ids = [command.request_id]
         return self.run_continuous_rollout_payload(payload, request_ids, counts)
@@ -688,7 +690,13 @@ class ArenoWorker:
 def _rollout_payloads_compatible(first: RolloutPayload, other: RolloutPayload) -> bool:
     """Return whether two rollout payloads can share one InferenceBatchState."""
 
-    if other.cancel_flags is not None:
+    if (
+        other.cancel_flags is not None
+        or first.share_prompt_kv
+        or other.share_prompt_kv
+        or first.collect_metrics
+        or other.collect_metrics
+    ):
         return False
     return (
         first.max_new_tokens == other.max_new_tokens

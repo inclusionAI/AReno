@@ -12,6 +12,9 @@ parallelism is on) to recover the global output.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import torch
 import torch.nn.functional as F
@@ -27,6 +30,19 @@ from areno.engine.parallel.collectives import (
     reduce_scatter_to_sequence_parallel_region,
 )
 from areno.engine.parallel.context import get_tp_context
+
+_BATCH_INVARIANT_PREFILL: ContextVar[bool] = ContextVar("areno_batch_invariant_prefill", default=False)
+
+
+@contextmanager
+def batch_invariant_prefill_context(enabled: bool) -> Iterator[None]:
+    """Select row-count-invariant linears for one supported prefill call."""
+
+    token = _BATCH_INVARIANT_PREFILL.set(enabled)
+    try:
+        yield
+    finally:
+        _BATCH_INVARIANT_PREFILL.reset(token)
 
 
 def mark_tensor_parallel_parameter(
@@ -292,6 +308,17 @@ class RowParallelLinear(nn.Module):
 def _areno_linear_forward(x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor | None) -> torch.Tensor:
     """Single entry point so all parallel linears share the areno.accel matmul."""
 
+    if (
+        _BATCH_INVARIANT_PREFILL.get()
+        and not torch.is_grad_enabled()
+        and x.is_cuda
+        and weight.is_cuda
+        and x.dtype == torch.bfloat16
+        and weight.dtype == torch.bfloat16
+    ):
+        from areno.accel.kernels.batch_invariant_linear import batch_invariant_linear
+
+        return batch_invariant_linear(x, weight, bias)
     if x.ndim >= 3 and torch.is_grad_enabled():
         return F.linear(x, weight, bias)
     return areno_linear(x, weight, bias)

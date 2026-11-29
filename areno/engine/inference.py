@@ -18,8 +18,10 @@ from areno.engine.data.sampling import (
     _sample_full_vocab,
     _sample_greedy_sharded,
     _stop_token_ids,
+    _token_id_tuple,
     _truncate_generated,
 )
+from areno.engine.layers.linear import batch_invariant_prefill_context
 from areno.engine.parallel.collectives import broadcast_object, broadcast_tensor
 from areno.engine.parallel.context import get_tp_context
 from areno.engine.protocol import RolloutPayload
@@ -61,11 +63,8 @@ def _cancel_stop_token(stop_token_ids: list[int], eos_token_id: int | tuple[int,
 
     if stop_token_ids:
         return int(stop_token_ids[0])
-    if isinstance(eos_token_id, tuple) and eos_token_id:
-        return int(eos_token_id[0])
-    if eos_token_id is not None:
-        return int(eos_token_id)
-    return 0
+    eos_ids = _token_id_tuple(eos_token_id)
+    return eos_ids[0] if eos_ids else 0
 
 
 @dataclass(slots=True)
@@ -266,7 +265,11 @@ class InferenceManager:
                 prompt_features=payload.prompt_features_by_dp[ctx.dp_rank]
                 if payload.prompt_features_by_dp is not None
                 else None,
+                share_prompt_kv=bool(payload.share_prompt_kv),
+                collect_metrics=bool(payload.collect_metrics),
             )
+            if state.collect_metrics and self.device.type == "cuda":
+                torch.cuda.reset_peak_memory_stats(self.device)
             self._init_infer_cache(
                 InferCacheSpec(
                     max_running_seqs=state.batch_size,
@@ -310,6 +313,10 @@ class InferenceManager:
                 finished_callback=internal_finished_callback,
                 refill_callback=refill_callback,
             )
+            self._finalize_stage_timing_metrics(state)
+            if state.collect_metrics and self.device.type == "cuda":
+                state.metrics["cuda_peak_allocated_bytes"] = float(torch.cuda.max_memory_allocated(self.device))
+                state.metrics["cuda_peak_reserved_bytes"] = float(torch.cuda.max_memory_reserved(self.device))
             if self.config.runtime.rollout_routing_replay and not state.has_routing:
                 raise ValueError(
                     "rollout routing replay was enabled, but this model did not capture any sparse-MoE routes"
@@ -324,6 +331,38 @@ class InferenceManager:
             drop_after_infer = should_drop() if callable(should_drop) else not self.config.runtime.keep_rollout_state
             if drop_after_infer:
                 self._drop_rollout_hbm()
+
+    def _start_stage_timer(
+        self, state: InferenceBatchState
+    ) -> float | tuple[torch.cuda.Event, torch.cuda.Event] | None:
+        if not state.collect_metrics:
+            return None
+        if self.device.type == "cuda":
+            start = torch.cuda.Event(enable_timing=True)
+            end = torch.cuda.Event(enable_timing=True)
+            start.record()
+            return start, end
+        return time.perf_counter()
+
+    def _finish_stage_timer(
+        self,
+        state: InferenceBatchState,
+        stage: str,
+        timer: float | tuple[torch.cuda.Event, torch.cuda.Event] | None,
+    ) -> None:
+        if timer is None:
+            return
+        if isinstance(timer, tuple):
+            start, end = timer
+            end.record()
+            state._stage_timing_events[stage].append((start, end))
+        else:
+            state.metrics[f"{stage}_time_s"] += time.perf_counter() - timer
+
+    def _finalize_stage_timing_metrics(self, state: InferenceBatchState) -> None:
+        for stage, events in state._stage_timing_events.items():
+            if events:
+                state.metrics[f"{stage}_time_s"] = sum(start.elapsed_time(end) for start, end in events) / 1000.0
 
     @torch.inference_mode()
     def _generate_rollout_tokens_no_sync(
@@ -472,6 +511,7 @@ class InferenceManager:
             block_table = self._block_table_for_active_rows(state, active_rows)
             recurrent_slots = self._recurrent_slots_for_active_rows(state, active_rows)
             reprefill_mask = self._cache_reprefill_mask(cache_seqlens)
+            decode_timer = self._start_stage_timer(state)
             if bool(reprefill_mask.any().item()):
                 next_tokens, next_logprobs = self._infer_with_cache_reprefill(
                     state,
@@ -502,6 +542,7 @@ class InferenceManager:
                     sample_step=sample_step,
                     eos_token_id=eos_token_id,
                 )
+            self._finish_stage_timer(state, "decode", decode_timer)
             state.record_decode_routing(active_rows, cache_seqlens, self._last_routing_capture)
             sample_step += 1
             # Write the new tokens into the per-row response buffer using
@@ -649,14 +690,20 @@ class InferenceManager:
     def _ensure_decode_kv_blocks(
         self, state: InferenceBatchState, active_rows: torch.Tensor, cache_seqlens: torch.Tensor
     ) -> None:
-        """Ensure every active row has a paged-KV block for the next decode token."""
+        """Ensure decode pages exist and copy shared prompt tails before writes."""
 
         if active_rows.numel() == 0:
             return
-        state.ensure_decode_blocks(
+        copy_ops = state.ensure_decode_blocks(
             [int(row) for row in active_rows.detach().cpu().tolist()],
             [int(pos) for pos in cache_seqlens.detach().cpu().tolist()],
         )
+        if copy_ops:
+            copy_page = getattr(self.model, "copy_kv_cache_page", None)
+            if copy_page is None:
+                raise RuntimeError("shared prompt KV requires model.copy_kv_cache_page")
+            for source_block, destination_block, valid_tokens in copy_ops:
+                copy_page(source_block, destination_block, valid_tokens)
 
     def _cache_reprefill_mask(self, cache_seqlens: torch.Tensor) -> torch.Tensor:
         """Ask the active model whether any cached rows must be rebuilt."""
@@ -726,11 +773,8 @@ class InferenceManager:
     def _block_table_for_active_rows(self, state: InferenceBatchState, active_rows: torch.Tensor) -> torch.Tensor:
         """Build a device block table for the current active rows."""
 
-        rows = []
-        for row in active_rows.detach().cpu().tolist():
-            blocks = state._seq_to_blocks[int(row)]
-            rows.append(blocks + [blocks[-1]] * (state.max_blocks_per_seq - len(blocks)))
-        return torch.tensor(rows, device=self.device, dtype=torch.int32)
+        row_ids = [int(row) for row in active_rows.detach().cpu().tolist()]
+        return state.block_table_for_sequences(row_ids).to(device=self.device, non_blocking=True)
 
     def _recurrent_slots_for_active_rows(self, state: InferenceBatchState, active_rows: torch.Tensor) -> torch.Tensor:
         slots = [state._seq_to_recurrent_slot[int(row)] for row in active_rows.detach().cpu().tolist()]
@@ -816,11 +860,7 @@ class InferenceManager:
         if reset_recurrent_slots is not None:
             reset_recurrent_slots(torch.tensor(recurrent_slots, device=self.device, dtype=torch.long))
         for row in row_ids:
-            blocks = state._seq_to_blocks.pop(row, None)
-            if blocks:
-                state._free_blocks.extend(blocks)
-            slot = state._seq_to_recurrent_slot.pop(row)
-            state._free_recurrent_slots.append(slot)
+            state.release_sequence(row)
 
     def _admit_pending_rollout_rows(
         self,
@@ -873,7 +913,9 @@ class InferenceManager:
             )
             new_rows = torch.tensor(state._last_active_ids, device=self.device, dtype=torch.long)
             if new_rows.numel() == 0:
+                prefill_timer = self._start_stage_timer(state)
                 self._run_prefill_payload(prefill)
+                self._finish_stage_timer(state, "prefill", prefill_timer)
                 state.record_prefill_routing(prefill.raw, self._last_routing_capture)
                 if active_count > 0:
                     return (
@@ -888,7 +930,9 @@ class InferenceManager:
                         active_count,
                     )
                 continue
+            prefill_timer = self._start_stage_timer(state)
             new_tokens, new_logprobs = self._infer_next_token_tensor(prefill)
+            self._finish_stage_timer(state, "prefill", prefill_timer)
             state.record_prefill_routing(prefill.raw, self._last_routing_capture)
             break
         generated[new_rows, 0] = new_tokens
@@ -901,7 +945,7 @@ class InferenceManager:
             state.decode_position_deltas(new_rows.detach().cpu().tolist()), device=self.device, dtype=torch.long
         )
         new_position_ids = new_cache_seqlens.to(torch.long) + new_position_deltas
-        new_block_table = prefill.block_table.to(self.device, non_blocking=True).int()
+        new_block_table = self._block_table_for_active_rows(state, new_rows)
         remove = torch.zeros(int(new_rows.numel()), device=self.device, dtype=torch.bool)
         finished = None
         if stop_token_tensor is not None:
@@ -1006,7 +1050,10 @@ class InferenceManager:
         model_kwargs = {"input_ids": input_ids, "position_ids": position_ids, "infer_meta": infer_meta}
         if payload.raw.get("features") is not None:
             model_kwargs["features"] = payload.raw["features"]
-        with routing_replay_context(infer_meta):
+        with (
+            routing_replay_context(infer_meta),
+            batch_invariant_prefill_context(payload.raw.get("batch_invariant_prefill", False)),
+        ):
             self.model(**model_kwargs)
         self._last_routing_capture = captured_routing(infer_meta)
 
@@ -1036,7 +1083,7 @@ class InferenceManager:
         depending on `return_logprobs`. The sampled tokens are broadcast from
         TP rank 0 so every shard agrees on the chosen ids.
         """
-        sample_indices = _device_long(payload.sample_indices, self.device)
+        sample_indices = _device_long(payload.raw.get("sample_logits_indices", payload.sample_indices), self.device)
         # Add a leading batch dim of 1 — prefill packs all prompts into one
         # contiguous (sum_seq_lens,) tensor that the model expects as (1, T).
         input_ids = _device_long(payload.input_ids, self.device).unsqueeze(0)
@@ -1048,7 +1095,10 @@ class InferenceManager:
         model_kwargs = {"input_ids": input_ids, "position_ids": position_ids, "infer_meta": infer_meta}
         if payload.raw.get("features") is not None:
             model_kwargs["features"] = payload.raw["features"]
-        with routing_replay_context(infer_meta):
+        with (
+            routing_replay_context(infer_meta),
+            batch_invariant_prefill_context(payload.raw.get("batch_invariant_prefill", False)),
+        ):
             out = self.model(**model_kwargs)
         self._last_routing_capture = captured_routing(infer_meta)
         logits_shard = out.logits_shard

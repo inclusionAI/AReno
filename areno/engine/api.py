@@ -20,6 +20,7 @@ High-level responsibilities:
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from itertools import count
 from typing import Any
@@ -30,6 +31,7 @@ from areno.adapters.config import LoraConfig
 from areno.engine.checkpoints.io import resolve_model_path
 from areno.engine.config import EngineConfig, OptimizerConfig, RuntimeConfig
 from areno.engine.data import RolloutOutput, SamplingParams, TrainStats, to_cpu
+from areno.engine.data.rollout_state import estimate_shared_kv_blocks
 from areno.engine.modeling import canonical_model_path
 from areno.engine.protocol import (
     EnsureRolesPayload,
@@ -325,6 +327,22 @@ class ArenoEngine:
             rollout_max_cache_len,
         )
         max_blocks_per_seq = ceil_div(max_cache_len, self.config.runtime.kv_block_size)
+        share_prompt_kv = self._can_share_prompt_kv(
+            prompts,
+            prompt_features,
+            max_prefill_tokens=max_prefill_tokens,
+            max_running_seqs=local_max_running_prompts,
+        )
+        num_blocks = (
+            estimate_shared_kv_blocks(
+                prompts,
+                max_new_tokens=max_new_tokens,
+                max_running_seqs=local_max_running_prompts,
+                kv_block_size=self.config.runtime.kv_block_size,
+            )
+            if share_prompt_kv
+            else local_max_running_prompts * max_blocks_per_seq
+        )
         # Blocking RPC: returns one result per rank after every prompt finishes
         # (or the cancel flag fires).
         results = self.cluster.call(
@@ -340,13 +358,15 @@ class ArenoEngine:
                 max_cache_len=max_cache_len,
                 max_blocks_per_seq=max_blocks_per_seq,
                 max_prefill_tokens=max_prefill_tokens,
-                num_blocks=local_max_running_prompts * max_blocks_per_seq,
+                num_blocks=num_blocks,
                 block_size=self.config.runtime.kv_block_size,
                 decode_progress_interval_s=decode_progress_interval_s,
                 cancel_flags=cancel_flags,
                 cancel_indices_by_dp=split_list_by_dp(list(range(len(prompts))), dp_size)
                 if cancel_flags is not None
                 else None,
+                share_prompt_kv=share_prompt_kv,
+                collect_metrics=os.getenv("ARENO_PROFILE_ROLLOUT", "0") == "1",
             ),
         )
         # Drop TP duplicates (only DP rank 0 carries real results) and re-order
@@ -355,6 +375,44 @@ class ArenoEngine:
             dp_rank0_results(results, self.config.tp_size, dp_size),
             total_count=len(prompts),
         )
+
+    def _can_share_prompt_kv(
+        self,
+        prompts: list[list[int]],
+        prompt_features: list[dict[str, Any] | None] | None,
+        *,
+        max_prefill_tokens: int,
+        max_running_seqs: int,
+    ) -> bool:
+        """Limit sharing to the tested, immutable text-only rollout path."""
+
+        model = getattr(self.config, "model", None)
+        if (
+            os.getenv("ARENO_SHARE_PROMPT_KV", "0") != "1"
+            or getattr(self.config.runtime, "device_type", None) != "cuda"
+            or not torch.cuda.is_available()
+            or getattr(model, "model_type", None) != "qwen3"
+            or getattr(model, "dtype", None) != torch.bfloat16
+            or getattr(self.config, "tp_size", None) != 1
+            or getattr(self.config, "dp_size", None) != 1
+            or getattr(self.config, "lora", None) is not None
+            or len(prompts) > max_running_seqs
+            or sum(len(prompt) for prompt in prompts) > max_prefill_tokens
+        ):
+            return False
+        if prompt_features is not None and any(feature is not None for feature in prompt_features):
+            return False
+        previous = None
+        seen = set()
+        has_duplicate = False
+        for prompt in prompts:
+            key = tuple(prompt)
+            if key in seen and key != previous:
+                return False
+            has_duplicate |= key in seen
+            seen.add(key)
+            previous = key
+        return has_duplicate
 
     def probe_rollout_cache(
         self,
