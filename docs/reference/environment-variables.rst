@@ -27,4 +27,23 @@ NPU extension build. Keep the existing PyTorch/torch_npu/CANN versions and use
    Optional exact Ascend SoC override for cross-compilation. With visible NPU
    hardware, CANN detects the SoC automatically; no override is required.
 
+``ARENO_SHARE_PROMPT_KV``
+   Set ``ARENO_SHARE_PROMPT_KV=1`` to share prompt KV between contiguous duplicate
+   prompts in a synchronous rollout. The supported path is text-only Qwen3 dense
+   in BF16 on one CUDA GPU with TP=1, DP=1 and the base policy. Each rollout owns
+   its cache namespace. Complete prompt pages use reference counts, partial tail
+   pages use copy-on-write, and response pages belong to individual samples.
+   Duplicate prompts use compact BF16 prefill with a row-count-invariant CUDA
+   linear kernel. Attention and vocabulary projection run once per shared
+   prompt, and vocabulary projection runs only for each unique prompt's final
+   token. Sharing requires the whole request to fit the active-sequence
+   capacity and prefill-token budget. Unsupported requests use independent
+   caches. The default is ``0``.
+
+``ARENO_PROFILE_ROLLOUT``
+   Set ``ARENO_PROFILE_ROLLOUT=1`` to collect CUDA allocated/reserved peaks,
+   prefill/decode times and token counts in synchronous ``RolloutOutput.metrics``.
+   Profiled requests complete as one bounded rollout. Stage timing is disabled
+   by default.
+
 For environment inspection, use :doc:`/cli/diagnostics`.
