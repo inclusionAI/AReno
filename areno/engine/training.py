@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import math
+import os
+import warnings
+from importlib.util import find_spec
 
 import torch
 import torch.distributed as dist
@@ -13,6 +16,7 @@ from areno.engine.parallel.context import get_tp_context
 from areno.engine.protocol import TrainPayload
 from areno.engine.runtime.device import accelerator_module
 from areno.engine.runtime.logprobs import (
+    packed_cce_logprobs,
     packed_next_token_logprobs,
     packed_next_token_logprobs_from_hidden,
 )
@@ -25,6 +29,30 @@ from areno.engine.runtime.train_step import (
     _pack_train_data,
     _train_meta,
 )
+
+
+def _use_cce(worker, ctx, data_pack: dict, train_model) -> bool:
+    """Select CCE only for the validated single-GPU Qwen3 training path."""
+    if os.environ.get("ARENO_CCE") != "1":
+        return False
+    from areno.engine.layers.vocab import VocabParallelLMHead
+
+    head = getattr(train_model, "lm_head", None)
+    supported = (
+        worker.config.model.model_type == "qwen3"
+        and ctx.world_size == 1
+        and "train_cu_seqlens" in data_pack
+        and not worker.config.runtime.compile_model
+        and type(head) is VocabParallelLMHead
+        and head.weight.device.type == "cuda"
+        and head.weight.dtype in (torch.float32, torch.bfloat16)
+        and not getattr(train_model, "final_logit_softcapping", None)
+        and find_spec("triton") is not None
+        and torch.cuda.get_device_capability(head.weight.device)[0] >= 8
+    )
+    if not supported:
+        warnings.warn("ARENO_CCE is unsupported for this training path; using the existing scorer", stacklevel=2)
+    return supported
 
 
 class TrainingManager:
@@ -133,14 +161,22 @@ class TrainingManager:
         }
         if data_pack.get("features") is not None:
             model_kwargs["features"] = data_pack["features"]
-        defer_lm_head = (
+        use_cce = _use_cce(worker, ctx, data_pack, train_model)
+        defer_lm_head = use_cce or (
             worker.config.model.model_type == "gemma4" and ctx.world_size == 1 and "train_cu_seqlens" in data_pack
         )
         if defer_lm_head:
             model_kwargs["defer_lm_head"] = True
         with routing_replay_context(train_meta):
             out = train_model(**model_kwargs)
-        if defer_lm_head:
+        if use_cce and out.hidden_states.dtype != train_model.lm_head.weight.dtype:
+            warnings.warn("CCE requires matching hidden and head dtypes; using the existing scorer", stacklevel=2)
+            use_cce = False
+        if use_cce:
+            logprobs = packed_cce_logprobs(
+                out.hidden_states, tokens, data_pack["train_cu_seqlens"], train_model.lm_head.weight
+            )
+        elif defer_lm_head:
             logprobs = packed_next_token_logprobs_from_hidden(
                 out.hidden_states,
                 tokens,
