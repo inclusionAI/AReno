@@ -68,6 +68,6 @@ def test_cuda_worker_configures_torch_runtime_before_model_build(monkeypatch):
     monkeypatch.setattr(worker_mod, "build_model_on_device", build_model)
 
     with pytest.raises(ModelBuildReached):
-        worker_mod.ArenoWorker(SimpleNamespace())
+        worker_mod.ArenoWorker(SimpleNamespace(lora=None))
 
     assert events == ["configure_torch", "configure_memory", "build_model"]
