@@ -32,6 +32,8 @@ import {
   Wrench,
 } from "lucide-react";
 import "./styles.css";
+import { AgentComposerInput, AgentSkillLibrary } from "./agent-skills";
+import { parseGoalCommand } from "./agent-goals";
 import { AgenticJobDetail } from "./agentic";
 import { sampleMetricPoints } from "./metrics";
 import { runtimeSummary, runtimeFacts } from "./runtime";
@@ -53,6 +55,32 @@ const ZH_UI = {
   "Runtime": "运行环境",
   "Launcher": "任务启动",
   "Agent": "智能助手",
+  "Skills": "技能",
+  "New skill": "新建技能",
+  "Filter skills": "筛选技能",
+  "Local shell": "本机 Shell",
+  "Unavailable": "未开启",
+  "Ask before running": "每次授权",
+  "Run without confirmation": "无需逐次授权",
+  "Shell command approval": "授权执行 Shell 命令",
+  "Approve command": "批准执行",
+  "Decline": "拒绝",
+  "Decision sent": "已提交决定",
+  "Repository": "仓库",
+  "Custom": "自建",
+  "Load": "加载",
+  "Unload": "卸载",
+  "Run": "运行",
+  "No matching skills.": "没有匹配的技能。",
+  "Set a goal for this chat.": "设置当前会话的目标。",
+  "Pause the current goal.": "暂停当前目标。",
+  "Continue the paused goal.": "恢复已暂停的目标。",
+  "Edit the saved goal.": "编辑已保存的目标。",
+  "Set a goal with /goal before using this command.": "请先用 /goal 设置目标。",
+  "The goal is already active.": "目标已处于进行中。",
+  "Goal updated.": "目标已更新。",
+  "Goal stopped.": "目标已暂停。",
+  "Approval canceled": "授权已取消",
   "Operations Overview": "运行概览",
   "Runtime health, active work, and the signals that need attention.": "查看运行环境、活跃任务和需要关注的信号。",
   "Runtime Environment": "运行环境",
@@ -237,6 +265,8 @@ function createAgentSession(messages = defaultAgentMessages, title = "New chat")
     updatedAt: now,
     messages,
     followUps: [],
+    skillIds: [],
+    goal: "",
   };
 }
 
@@ -359,6 +389,10 @@ function App() {
   const [serveConfig, setServeConfig] = useState(defaultServeConfig);
   const [agentPrompt, setAgentPrompt] = useState(() => localStorage.getItem(AGENT_DRAFT_STORAGE_KEY) || "");
   const [agentSessions, setAgentSessions] = useState(() => loadAgentSessions());
+  const [agentShellSessions, setAgentShellSessions] = useState({});
+  const [agentSkillPreview, setAgentSkillPreview] = useState(null);
+  const [agentRunning, setAgentRunning] = useState(false);
+  const agentRequest = useRef(null);
   const [activeAgentSessionId, setActiveAgentSessionId] = useState(() => localStorage.getItem(AGENT_ACTIVE_SESSION_STORAGE_KEY) || "");
   const [agentChatTab, setAgentChatTab] = useState("chat");
   const [agentProvider, setAgentProvider] = useState(() => {
@@ -434,6 +468,15 @@ function App() {
   }, [agentSessions, activeAgentSessionId]);
   const agentMessages = activeAgentSession.messages || defaultAgentMessages;
   const agentFollowUps = activeAgentSession.followUps || [];
+  const agentSkillIds = activeAgentSession.skillIds || [];
+  const agentSkillCatalog = usePolling(
+    () => activePage === "agent" ? api("/api/agent/skills") : Promise.resolve(null),
+    15000,
+    [activePage],
+  );
+  const agentSkills = agentSkillCatalog.data?.skills || [];
+  const agentShellAvailable = agentSkillCatalog.data?.shell_available === true;
+  const agentShellMode = agentShellAvailable ? (agentShellSessions[activeAgentSession.id] || "ask") : "off";
 
   useEffect(() => {
     if (selectedJobId && jobList.length && !jobList.some((job) => job.id === selectedJobId)) {
@@ -679,9 +722,103 @@ function App() {
     }
   }
 
-  async function runAgent(promptOverride = null, recovery = false, jobIdOverride = null) {
+  function updateAgentSkill(sessionId, skillId, load) {
+    setAgentSessions((sessions) => sessions.map((session) => {
+      if (session.id !== sessionId) return session;
+      const ids = session.skillIds || [];
+      const selected = ids.includes(skillId);
+      if (load === selected) return session;
+      return { ...session, skillIds: load ? [...ids, skillId] : ids.filter((id) => id !== skillId) };
+    }));
+  }
+
+  async function inspectAgentSkill(skillId) {
+    try {
+      const result = await api("/api/agent/skills/" + encodeURIComponent(skillId));
+      setAgentSkillPreview(result.skill);
+    } catch (err) {
+      setBusy(err.message || String(err));
+    }
+  }
+
+  async function runAgent(promptOverride = null, recovery = false, jobIdOverride = null, extraSkillId = null) {
     const prompt = String(promptOverride ?? agentPrompt).trim();
     if (!prompt) return;
+    const command = parseGoalCommand(prompt);
+    const sessionId = activeAgentSession.id;
+    const savedGoal = activeAgentSession.goal || "";
+    const paused = Boolean(activeAgentSession.goalPaused);
+    const updateGoal = (updates) => setAgentSessions((sessions) => sessions.map((session) =>
+      session.id === sessionId ? { ...session, ...updates, updatedAt: Date.now() } : session,
+    ));
+    if (command?.action === "stop") {
+      if (promptOverride == null) setAgentPrompt("");
+      if (!savedGoal) {
+        setBusy("Set a goal with /goal before using this command.");
+        return;
+      }
+      updateGoal({ goalPaused: true });
+      const request = agentRequest.current;
+      if (request?.sessionId === sessionId && request.goal) {
+        void api("/api/agent/stop", { method: "POST", body: JSON.stringify({ id: request.id }), keepalive: true }).catch(() => {});
+        request.controller.abort();
+      }
+      setBusy("Goal stopped.");
+      return;
+    }
+    if (agentRequest.current) return;
+    if (command?.action === "draft") {
+      setAgentPrompt("/goal ");
+      return;
+    }
+    if (command?.action === "edit" || command?.action === "resume") {
+      if (!savedGoal) {
+        if (promptOverride == null) setAgentPrompt("/goal ");
+        setBusy("Set a goal with /goal before using this command.");
+        return;
+      }
+      if (command.action === "edit") {
+        if (!command.text) {
+          setAgentPrompt(`/goal edit ${savedGoal}`);
+          return;
+        }
+        updateGoal({ goal: command.text });
+        if (promptOverride == null) setAgentPrompt("");
+        setBusy("Goal updated.");
+        return;
+      }
+      if (!paused && !recovery) {
+        if (promptOverride == null) setAgentPrompt("");
+        setBusy("The goal is already active.");
+        return;
+      }
+    }
+    const activatesGoal = command?.action === "set" || command?.action === "resume";
+    const goal = command?.action === "set" ? command.text : (!paused || activatesGoal ? savedGoal : "");
+    const requestPrompt = command?.action === "resume"
+      ? (language === "zh" ? "请继续当前目标，从上次停下的地方接着做。" : "Continue working on the current goal from where you left off.")
+      : prompt;
+    const ids = new Set(agentSkillIds);
+    if (extraSkillId) ids.add(extraSkillId);
+    for (const match of prompt.matchAll(/(?:^|\s)\$([a-z0-9/-]+)/g)) {
+      const exact = agentSkills.find((item) => item.id === match[1]);
+      if (exact) ids.add(exact.id);
+      else {
+        const matches = agentSkills.filter((item) => item.name === match[1]);
+        if (matches.length === 1) ids.add(matches[0].id);
+      }
+    }
+    if (ids.size > 12) {
+      setBusy("Select up to 12 skills for this chat.");
+      return;
+    }
+    if (activatesGoal || ids.size !== agentSkillIds.length) {
+      updateGoal(activatesGoal ? { goal, goalPaused: false, skillIds: [...ids] } : { skillIds: [...ids] });
+    }
+    const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const controller = new AbortController();
+    agentRequest.current = { id: requestId, sessionId, goal, controller };
+    setAgentRunning(true);
     if (promptOverride == null) setAgentPrompt("");
     setAgentFollowUps([]);
     if (recovery) setAgentRecovering(true);
@@ -697,12 +834,20 @@ function App() {
     let failureMessage = "";
     try {
       await streamAgentResponse({
-        prompt,
+        prompt: requestPrompt,
+        request_id: requestId,
+        signal: controller.signal,
         job_id: jobIdOverride ?? selectedJob?.id ?? null,
         provider: agentProvider,
         history: compactAgentHistory(agentMessages),
         language,
+        goal,
+        skill_ids: [...ids],
+        shell_mode: agentShellMode,
         onEvent: (event) => {
+          const result = event.tool_result;
+          if (result?.ok && result.name === "load_skill") updateAgentSkill(sessionId, result.skill.id, true);
+          if (result?.ok && result.name === "create_skill") void agentSkillCatalog.refresh();
           if (event.type === "content_delta") streamedAssistantText += event.content || "";
           if (event.type === "error") {
             agentFailed = true;
@@ -712,34 +857,39 @@ function App() {
         },
       });
     } catch (err) {
-      agentFailed = true;
-      failureMessage = err.message || String(err);
-      applyAgentEvent(assistantId, { type: "error", content: `Agent request failed: ${failureMessage}` });
+      if (!controller.signal.aborted) {
+        agentFailed = true;
+        failureMessage = err.message || String(err);
+        applyAgentEvent(assistantId, { type: "error", content: `Agent request failed: ${failureMessage}` });
+      }
     } finally {
-      applyAgentEvent(assistantId, { type: "done" });
-      setBusy("");
+      const canceled = controller.signal.aborted;
+      applyAgentEvent(assistantId, { type: canceled ? "canceled" : "done" });
+      if (!canceled) setBusy("");
       setAgentRecovering(false);
-      if (agentFailed) {
-        setAgentFailure((previous) => ({
-          prompt,
-          error: failureMessage || "Agent request failed before producing a complete response.",
-          jobId: jobIdOverride ?? selectedJob?.id ?? null,
-          attempts: recovery ? Number(previous?.attempts || 1) + 1 : 1,
-          failedAt: Date.now(),
-        }));
-        agentRecoveryState.refresh();
-      } else {
-        setAgentFailure(null);
-        api("/api/agent/recovery/clear", { method: "POST", body: JSON.stringify({ job_id: jobIdOverride ?? selectedJob?.id ?? null }) }).catch(() => {});
-        agentRecoveryState.refresh();
-      }
-      if (!agentFailed && streamedAssistantText.trim()) {
-        await generateAgentFollowUps([
-          ...compactAgentHistory(agentMessages),
-          { role: "user", content: prompt },
-          { role: "assistant", content: streamedAssistantText.trim() },
-        ]);
-      }
+      setAgentRunning(false);
+      agentRequest.current = null;
+    }
+    if (controller.signal.aborted) return;
+    if (agentFailed) {
+      setAgentFailure((previous) => ({
+        prompt,
+        error: failureMessage || "Agent request failed before producing a complete response.",
+        jobId: jobIdOverride ?? selectedJob?.id ?? null,
+        attempts: recovery ? Number(previous?.attempts || 1) + 1 : 1,
+        failedAt: Date.now(),
+      }));
+    } else {
+      setAgentFailure(null);
+      api("/api/agent/recovery/clear", { method: "POST", body: JSON.stringify({ job_id: jobIdOverride ?? selectedJob?.id ?? null }) }).catch(() => {});
+    }
+    agentRecoveryState.refresh();
+    if (!agentFailed && streamedAssistantText.trim()) {
+      await generateAgentFollowUps([
+        ...compactAgentHistory(agentMessages),
+        { role: "user", content: prompt },
+        { role: "assistant", content: streamedAssistantText.trim() },
+      ]);
     }
   }
 
@@ -807,11 +957,12 @@ function App() {
       .trim();
   }
 
-  async function streamAgentResponse({ prompt, job_id, provider, history, language: responseLanguage, onEvent }) {
+  async function streamAgentResponse({ onEvent, signal, ...payload }) {
     const response = await fetch(`${API_BASE}api/agent/stream`, {
         method: "POST",
+      signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, job_id, provider, history, language: responseLanguage }),
+        body: JSON.stringify(payload),
       });
     if (!response.ok || !response.body) {
       const text = await response.text();
@@ -850,6 +1001,9 @@ function App() {
         if (event.type === "tool_call_delta") {
           return upsertAgentToolCall(message, event.tool_call, true);
         }
+        if (event.type === "shell_approval") {
+          return { ...message, events: [...(message.events || []), { type: "shell_approval", approval: event.approval }] };
+        }
         if (event.type === "tool_result") {
           return { ...message, events: [...(message.events || []), { type: "tool_result", result: event.tool_result }] };
         }
@@ -858,6 +1012,9 @@ function App() {
         }
         if (event.type === "done") {
           return { ...message, streaming: false };
+        }
+        if (event.type === "canceled") {
+          return { ...message, streaming: false, canceled: true };
         }
         return message;
       })
@@ -973,6 +1130,11 @@ function App() {
             <span>repo: {env.data?.repo?.branch || "unknown"}</span>
             <span>job: {selectedJob?.id || "none selected"}</span>
             <span>GPU: {env.data?.gpus?.length || 0} visible</span>
+            {activeAgentSession.goal && <span title={activeAgentSession.goal}>
+              {language === "zh" ? (activeAgentSession.goalPaused ? "目标已暂停 · " : "目标 · ") : (activeAgentSession.goalPaused ? "Goal paused · " : "Goal · ")}
+              {activeAgentSession.goal.slice(0, 72)}
+            </span>}
+            {agentSkillIds.map((id) => <span key={id}>{id.split("/")[1]}</span>)}
           </div>
           <div className="agentTabs">
             <button className={classNames(agentChatTab === "chat" && "active")} onClick={() => setAgentChatTab("chat")}>
@@ -993,32 +1155,51 @@ function App() {
                 {agentMessages.map((message, index) => (
                   <div key={`${message.id || message.role}-${index}`} className={classNames("chatBubble", message.role)}>
                     <span>{message.role}</span>
-                    {message.events?.length ? <AgentEventList events={message.events} onPlanConfirm={executeAgentPlan} onPlanUpdate={updateChatPlan} /> : <MarkdownBlock text={message.content} />}
+                    {message.events?.length ? <AgentEventList events={message.events} canceled={message.canceled} onPlanConfirm={executeAgentPlan} onPlanUpdate={updateChatPlan} /> : <MarkdownBlock text={message.content} />}
                   </div>
                 ))}
               </div>
               <div className="chatComposer">
                 <button className="iconButton chatAttachButton" type="button" aria-label="Attach dataset" title="Attach dataset file or Hugging Face / ModelScope URL" onClick={() => setDatasetsOpen(true)}><Plus size={20} /></button>
-                <label className="chatInputField">
-                  <textarea
-                    aria-label="Message the operations agent"
-                    placeholder={selectedJob ? "Ask about this job, its metrics, or recent logs..." : "Ask about the runtime or describe a task to launch..."}
-                    value={agentPrompt}
-                    onChange={(event) => setAgentPrompt(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.shiftKey) {
-                        event.preventDefault();
-                        runAgent();
-                      }
-                    }}
-                  />
-                </label>
-                <button className="primaryButton chatSendButton" disabled={!agentPrompt.trim()} onClick={() => runAgent()}><Send size={16} /> Send</button>
+                <AgentComposerInput
+                  value={agentPrompt}
+                  onChange={setAgentPrompt}
+                  onSubmit={() => runAgent()}
+                  onLoad={(id) => updateAgentSkill(activeAgentSession.id, id, true)}
+                  skills={agentSkills}
+                  running={agentRunning}
+                  placeholder={selectedJob ? "Ask about this job, its metrics, or recent logs..." : "Ask the assistant, type / for commands or $ for skills"}
+                />
+                <button className="primaryButton chatSendButton" disabled={!agentPrompt.trim() || (agentRunning && parseGoalCommand(agentPrompt)?.action !== "stop")} onClick={() => runAgent()}><Send size={16} /> Send</button>
               </div>
             </>
           )}
         </section>
         <aside className="agentSideRail">
+          <AgentSkillLibrary
+            skills={agentSkills}
+            loaded={agentSkillIds}
+            shellAvailable={agentShellAvailable}
+            shellMode={agentShellMode}
+            onShell={(mode) => setAgentShellSessions((sessions) => ({ ...sessions, [activeAgentSession.id]: mode }))}
+            onToggle={(id) => updateAgentSkill(activeAgentSession.id, id, !agentSkillIds.includes(id))}
+            onInspect={inspectAgentSkill}
+            onRun={(id) => {
+              setAgentChatTab("chat");
+              const prompt = agentPrompt.trim() ? null : (language === "zh" ? "请执行选中的 skill。" : "Run the selected skill.");
+              void runAgent(prompt, false, null, id);
+            }}
+            onCreate={() => {
+              setAgentChatTab("chat");
+              setAgentPrompt(language === "zh" ? "请创建一个可复用的 skill，用于 " : "Create a reusable skill for ");
+            }}
+            disabled={agentRunning}
+          />
+          {agentSkillPreview && (
+            <Modal title={agentSkillPreview.name} onClose={() => setAgentSkillPreview(null)}>
+              <MarkdownBlock text={agentSkillPreview.content} />
+            </Modal>
+          )}
           <section className="panel agentRecoveryCard">
             <div className="panelHeader"><div><h2>Error Recovery</h2><p>Detect and retry failed agent requests.</p></div><StatusBadge status={recovery ? "failed" : "ok"} /></div>
             {recovery ? (
@@ -1770,20 +1951,56 @@ function JobMetricsView({ job, refreshNonce }) {
   );
 }
 
-function AgentEventList({ events, onPlanConfirm, onPlanUpdate }) {
+function AgentEventList({ events, canceled, onPlanConfirm, onPlanUpdate }) {
   const planEvents = events.filter((event) => event.type === "tool_result" && event.result?.plan);
   const otherEvents = events.filter((event) => !(event.type === "tool_result" && event.result?.plan));
+  const shellResults = new Set(otherEvents.map((event) => event.result?.approval_id).filter(Boolean));
   return (
     <div className="agentEventList">
       {otherEvents.map((event, index) => {
         if (event.type === "reasoning") return <ReasoningBlock key={index} text={event.text} />;
         if (event.type === "content") return <MarkdownBlock key={index} text={event.text} />;
         if (event.type === "tool_call") return <ToolCallCard key={index} call={event.call} live={event.live} />;
+        if (event.type === "shell_approval") {
+          return <ShellApprovalCard key={event.approval.id} approval={event.approval} canceled={canceled} completed={shellResults.has(event.approval.id)} />;
+        }
         if (event.type === "tool_result") return <ToolResultCard key={index} result={event.result} />;
         return null;
       })}
       {planEvents.map((event, index) => <AgentPlanCard key={event.result.plan.id || index} plan={event.result.plan} onConfirm={onPlanConfirm} onUpdate={onPlanUpdate} />)}
     </div>
+  );
+}
+
+function ShellApprovalCard({ approval, completed, canceled }) {
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  async function decide(approved) {
+    setStatus("sending");
+    setError("");
+    try {
+      await api("/api/agent/shell/approval", {
+        method: "POST",
+        body: JSON.stringify({ id: approval.id, approved }),
+      });
+      setStatus("sent");
+    } catch (err) {
+      setError(err.message || String(err));
+      setStatus("");
+    }
+  }
+  return (
+    <section className="agentPlanCard">
+      <div className="agentPlanHeader"><div><strong>Shell command approval</strong><p>{approval.cwd}</p></div></div>
+      <pre className="agentPlanCommand">{"$ " + approval.command}</pre>
+      {completed || status === "sent" ? <small>Decision sent</small> : canceled ? <small>Approval canceled</small> : (
+        <div className="agentPlanActions">
+          <button className="primaryButton" disabled={status === "sending"} onClick={() => decide(true)}>Approve command</button>
+          <button className="secondaryButton" disabled={status === "sending"} onClick={() => decide(false)}>Decline</button>
+        </div>
+      )}
+      {error && <p role="alert" className="agentPlanExecution failed">{error}</p>}
+    </section>
   );
 }
 
@@ -1950,6 +2167,13 @@ function compactOneLine(value) {
 }
 
 function summarizeToolResult(result) {
+  if (result.name === "run_shell" && result.command) {
+    const status = result.timed_out ? "Timed out" : "Exit " + result.exit_code;
+    return [status + " · " + result.cwd, "$ " + result.command,
+      result.output, result.truncated ? "[Output truncated]" : ""].filter(Boolean).join("\n");
+  }
+  if (result.skill?.id) return (result.name === "create_skill" ? "Created " : "Loaded ") + result.skill.id;
+  if (Array.isArray(result.skills)) return result.skills.map((skill) => skill.id).join("\n") || "No skills.";
   if (result.error) return result.error;
   if (Array.isArray(result.jobs)) {
     return result.jobs.map((job) => `${job.id} · ${job.kind} · ${job.status} · step ${job.step ?? 0} · ${job.name}`).join("\n") || "No jobs.";

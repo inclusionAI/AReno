@@ -178,6 +178,31 @@ part of host memory on unified-memory systems; do not add the two series.
 Settings and troubleshooting
 ----------------------------
 
+Assistant skills and shell
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Open **Agent → Skills** to browse the checkout's ``.agents/skills`` directory
+and the dashboard's custom library. Select a skill to read it, **Load** to
+include its instructions in the current chat, or **Run** to apply it to the
+current draft. Ask the assistant to create a reusable skill to save a
+``SKILL.md`` under ``.areno-dashboard-skills`` in the dashboard workspace.
+
+Type ``$`` in the composer to find and load a skill. Type ``/`` at the start
+of a message and select ``/goal`` to set an objective for the current chat.
+Use the arrow keys and Enter or Tab to choose a suggestion.
+
+Use ``/goal stop`` to pause the saved goal and stop its current assistant
+response. Jobs and commands that have already started continue independently.
+Use ``/goal resume`` to continue the goal in the same chat. Use
+``/goal edit`` to bring the saved text into the composer, then submit the
+edited goal. Editing preserves its paused or active state.
+
+For local shell access, start the dashboard with
+``ARENO_DASHBOARD_ALLOW_SHELL=1`` on a loopback address. The default **Ask before
+running** mode displays the command and waits for approval. **Run without
+confirmation** executes commands as the dashboard process user. The chat
+records the command, exit code, and captured output in both modes.
+
 The dashboard gear and the Agent Settings button open the same settings panel.
 Configure the **Agent provider** there. Modal credentials are a separate
 connection in that panel; their persistence and reconnect behavior are covered
