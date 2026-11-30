@@ -79,6 +79,7 @@ async def run_trial(workflow, attempt, adapter, ctx, *, max_turns, agent_factory
     result = attempt.item.record["harness_result"]
     proxy = ModelProxy(
         ctx,
+        item=attempt.item,
         max_turns=max_turns,
         timeout=attempt.timeout,
         bind_host=spec.proxy_bind_host,

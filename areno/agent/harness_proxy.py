@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import secrets
 import threading
+import time
 from contextlib import contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
+
+logger = logging.getLogger(__name__)
 
 
 class ModelProxy:
@@ -26,6 +30,7 @@ class ModelProxy:
         self,
         ctx,
         *,
+        item=None,
         max_turns: int = 32,
         timeout: float = 1800,
         bind_host: str = "127.0.0.1",
@@ -34,6 +39,7 @@ class ModelProxy:
         if max_turns < 1 or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("max_turns and timeout must be positive")
         self.ctx = ctx
+        self.item = item
         self.bind_host = bind_host
         self.connect_host = connect_host
         self.max_turns = max_turns
@@ -104,6 +110,8 @@ class ModelProxy:
                     self._json(handler, 429, {"error": {"message": "harness turn limit reached"}})
                     return
                 self._requests += 1
+                started = time.monotonic()
+                self._record_running()
                 if stream:
                     self._start_stream(handler)
                     stream_started = True
@@ -129,6 +137,7 @@ class ModelProxy:
                         raise ValueError("upstream did not return exact input tokens")
                     self._restore_tool_reasoning(response)
                     self.trace.append((upstream, response))
+                self._publish_turn(upstream, response, len(self.trace) - 1, time.monotonic() - started)
             try:
                 if stream:
                     self._stream(handler, response, include_usage)
@@ -175,6 +184,44 @@ class ModelProxy:
         finally:
             stopped.set()
             thread.join()
+
+    def _recorder(self):
+        trainer = getattr(self.ctx, "_trainer", None)
+        return getattr(trainer, "record_agent_event", None) if self.item is not None else None
+
+    def _record_running(self):
+        recorder = self._recorder()
+        if recorder is not None:
+            try:
+                recorder(
+                    "sample", prompt_idx=self.item.prompt_index, sample_idx=self.item.sample_index, status="running"
+                )
+            except Exception:
+                logger.warning("Could not report harness request start", exc_info=True)
+
+    def _publish_turn(self, request, response, turn, seconds):
+        recorder = self._recorder()
+        if recorder is None:
+            return
+        try:
+            metadata = response["areno"]
+            recorder(
+                "turn",
+                prompt_idx=self.item.prompt_index,
+                sample_idx=self.item.sample_index,
+                turn=turn,
+                messages=request["messages"],
+                tool_definitions=request.get("tools") or [],
+                response=response["choices"][0]["message"],
+                input_tokens=len(metadata["input_tokens"]),
+                output_tokens=len(metadata["response_tokens"]),
+                seconds=seconds,
+            )
+            # Reconstruction must preserve training tokens/logprobs while
+            # avoiding a second live event for this already reported response.
+            metadata["_dashboard_turn_reported"] = True
+        except Exception:
+            logger.warning("Could not report completed harness turn", exc_info=True)
 
     def _restore_tool_reasoning(self, response):
         """Keep sampled thinking in the harness tool-call replay without changing tokens."""

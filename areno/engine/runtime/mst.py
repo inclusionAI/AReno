@@ -14,6 +14,7 @@ from torch import nn
 from torch.utils.checkpoint import checkpoint
 
 from areno.engine.parallel.collectives import is_sequence_parallel_active, sequence_parallel_region
+from areno.engine.runtime.observability import training_event_reporter
 
 
 def training_chunk_size(device_type: str, tp_size: int) -> int:
@@ -106,6 +107,7 @@ class _RecomputedBlock(torch.autograd.Function):
     def forward(ctx, execute, chunk_size, input_count, *tensors):
         ctx.execute = execute
         ctx.chunk_size = chunk_size
+        ctx.event_reporter = training_event_reporter()
         ctx.input_count = input_count
         ctx.save_for_backward(*tensors)
         inputs = tensors[:input_count]
@@ -149,6 +151,8 @@ class _RecomputedBlock(torch.autograd.Function):
             start = 0
             while start < flat.shape[0]:
                 end = min(start + size, flat.shape[0])
+                if ctx.event_reporter is not None:
+                    ctx.event_reporter(phase="mst", chunk_size=size, tokens_completed=start, tokens_total=flat.shape[0])
                 grads = _chunk_vjp(ctx, inputs, parameters, flat, grad_output, start, end)
                 offset = 0
                 for index, value in enumerate(inputs):

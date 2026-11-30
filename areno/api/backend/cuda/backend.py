@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sys
 import time
 from collections.abc import Callable
@@ -544,6 +545,10 @@ class CudaBackend(Backend):
                     else -1
                     for row, seq in enumerate(seqs)
                 ]
+            if getattr(self, "_dashboard_events_dir", None):
+                pack["_dashboard_events_dir"] = self._dashboard_events_dir
+                pack["_dashboard_owner_pid"] = os.getpid()
+                pack["_dashboard_step"] = ctx.global_step
             pack["_loss_fn"] = loss_fn
             if getattr(loss_fn, "func", loss_fn) is grpo_loss_fn:
                 pack["_score_only_response"] = True
