@@ -1,0 +1,19 @@
+tests/test_native_policy_logprobs_e2e.py
+  s_4c24b27a14d396::t_e61f205c6fd644 1,9,50-72,78-81,83-87,95,106
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "8ce1b68c78b1fef05f0ae79d005c4d39cc2aff71",
+  "prompts": {},
+  "sessions": {
+    "s_4c24b27a14d396": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22a4b-34fc-7b91-b779-52a2efb8d12b",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}
