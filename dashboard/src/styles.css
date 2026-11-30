@@ -2559,8 +2559,8 @@ textarea:focus {
 .jobDetailDataGrid { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 14px; align-items: stretch; }
 .jobDetailDataGrid > .codeCard { height: 100%; }
 
-.agentPrdLayout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; width: 100%; max-width: 1360px; margin-inline: auto; align-items: stretch; }
-.agentSideRail { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 14px; height: 100%; }
+.agentPrdLayout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; width: 100%; max-width: 1360px; margin-inline: auto; align-items: start; }
+.agentSideRail { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); gap: 14px; }
 .agentContextPills { margin-bottom: 12px; }
 .agentFollowupsCard .secondaryButton { width: 100%; justify-content: flex-start; margin-top: 8px; }
 .recoveryButtons { display: grid; gap: 8px; }
@@ -2597,16 +2597,18 @@ textarea:focus {
 .agentFollowupsCard button:disabled { cursor: not-allowed; opacity: .45; }
 .agentFollowupsCard { display: flex; flex-direction: column; min-height: 0; }
 .agentFollowupsCard .followupsLoading { color: var(--deck-muted); font-size: 12px; }
-.agentPrdLayout .chatPanel { grid-template-rows: auto auto auto minmax(240px, 1fr) auto; min-width: 0; min-height: min(680px, calc(100vh - 130px)); }
+.agentPrdLayout .chatPanel { grid-template-rows: none; min-width: 0; min-height: 0; }
 .agentPrdLayout > .chatPanel { width: 100%; max-width: none; margin-inline: 0; }
 .agentPrdLayout .agentTabs { margin: 0 0 10px; }
-.agentPrdLayout .chatMessages { min-width: 0; min-height: 240px; max-height: clamp(280px, calc(100vh - 350px), 520px); padding: 18px; gap: 16px; border: 1px solid var(--deck-line); background: var(--deck-panel-2); }
+.agentPrdLayout :is(.chatMessages, .chatComposer) { width: 100%; }
+.agentPrdLayout .chatMessages { min-width: 0; min-height: 0; height: clamp(240px, calc(100vh - 350px), 520px); max-height: none; padding: 18px; gap: 16px; border: 1px solid var(--deck-line); background: var(--deck-panel-2); }
 .agentPrdLayout .chatBubble { max-width: 100%; }
 .agentPrdLayout .chatBubble.user { max-width: 78%; }
-.agentPrdLayout .chatComposer { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; margin-top: 10px; padding: 6px; border-radius: 8px; background: var(--deck-panel); }
+.agentPrdLayout .chatComposer { grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 6px; margin-top: 4px; padding: 4px; border-radius: 8px; background: var(--deck-panel); }
 .agentPrdLayout .chatInputField { display: block; padding: 0; border: 0; background: transparent; }
-.agentPrdLayout .chatInputField textarea { min-height: 44px; max-height: 132px; padding: 11px 12px; border: 0; border-radius: 6px; background: var(--deck-panel-2); line-height: 1.45; resize: vertical; }
-.agentPrdLayout .chatSendButton { align-self: center; min-width: 84px; height: 44px; }
+.agentPrdLayout .chatInputField textarea { display: block; height: 44px; min-height: 44px; max-height: 132px; padding: 11px 12px; border: 0; border-radius: 6px; background: var(--deck-panel-2); line-height: 1.45; resize: vertical; }
+.agentPrdLayout .chatSendButton { align-self: center; min-width: 0; height: 44px; }
+.chatAttachButton { width: 40px; height: 44px; align-self: center; }
 .agentPrdLayout .agentHistory { min-height: 320px; max-height: 520px; padding: 14px 0; }
 
 :root[data-theme="dark"] input,
@@ -2717,8 +2719,6 @@ textarea:focus {
 
 @media (max-width: 480px) {
   .agentPrdLayout .chatBubble.user { max-width: 92%; }
-  .agentPrdLayout .chatComposer { grid-template-columns: 1fr; }
-  .agentPrdLayout .chatSendButton { width: 100%; }
   .agentPlanActions > button { width: 100%; }
   .agentPlanSteps li { grid-template-columns: 24px minmax(0, 1fr); }
   .agentPlanSteps small { grid-column: 2; }
@@ -2764,6 +2764,19 @@ textarea:focus {
 .planImage { overflow-wrap: anywhere; font-size: 11px; }
 @media (max-width: 640px) { .planParameterAdd { flex-wrap: wrap; } }
 
-.agentPrdLayout .chatComposer { grid-template-columns: 40px minmax(0, 1fr) auto; }
-.chatAttachButton { width: 40px; height: 44px; align-self: center; }
-@media (max-width: 640px) { .agentPrdLayout .chatComposer { grid-template-columns: 40px minmax(0, 1fr); } .agentPrdLayout .chatSendButton { grid-column: 2; width: auto; justify-self: end; } }
+.agentSkillsPanel { display: grid; gap: 10px; min-width: 0; }
+.agentShellAccess { display: flex; align-items: center; gap: 8px; color: var(--deck-text); font-size: 12px; }
+.agentSkillSearch { width: 100%; min-width: 0; }
+.agentSkillList { display: grid; max-height: 262px; margin: 0; padding: 0 4px 0 0; overflow-y: auto; list-style: none; }
+.agentSkillList > li { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--deck-line); }
+.agentSkillTitle, .agentSkillActions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.agentSkillName { padding: 0; border: 0; background: transparent; color: var(--deck-ink); font-weight: 650; overflow-wrap: anywhere; text-align: left; }
+.agentSkillTitle > span, .agentSkillEmpty { color: var(--deck-muted); font-size: 11px; }
+.agentSkillList p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0; color: var(--deck-text); font-size: 11px; }
+.agentSkillActions button { min-height: 30px; }
+.agentComposerInput { position: relative; min-width: 0; }
+.agentCompletionMenu { position: absolute; z-index: 15; right: 0; bottom: calc(100% + 6px); left: 0; display: grid; gap: 2px; max-height: 240px; margin: 0; padding: 5px; overflow: auto; list-style: none; border: 1px solid var(--deck-line-strong); border-radius: 8px; background: var(--deck-panel); box-shadow: 0 6px 18px #11161c22; }
+.agentCompletionMenu li { display: grid; gap: 3px; padding: 7px 9px; border-radius: 5px; cursor: pointer; color: var(--deck-ink); }
+.agentCompletionMenu li[aria-selected="true"], .agentCompletionMenu li:hover { background: var(--deck-panel-2); }
+.agentCompletionMenu li strong { font-size: 12px; overflow-wrap: anywhere; }
+.agentCompletionMenu li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--deck-muted); font-size: 11px; }
