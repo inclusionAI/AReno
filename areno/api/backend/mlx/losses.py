@@ -5,7 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from areno.api.backend.common import LOGP_METRIC_WEIGHT, OPD_K3_DELTA_MAX, OPD_K3_DELTA_MIN, TrainMetric
+from areno.api.backend.common import (
+    LOGP_METRIC_WEIGHT,
+    OPD_K3_DELTA_MAX,
+    OPD_K3_DELTA_MIN,
+    POLICY_LOG_RATIO_LIMIT,
+    TrainMetric,
+)
 
 MlxLoss = Callable[[dict[str, Any], Any], tuple[Any, dict[str, Any]]]
 
@@ -46,7 +52,8 @@ def grpo_loss(batch, logprobs, *, clip_eps: float = 0.2, **_):
     mask = batch["response_mask"]
     count = mx.maximum(mask.sum(), mx.array(1.0))
     advantages = batch["advantages"]
-    ratio = mx.exp(logprobs - mx.stop_gradient(logprobs))
+    log_ratio = mx.where(mask != 0, logprobs - mx.stop_gradient(batch["old_logprobs"]), 0.0)
+    ratio = mx.exp(mx.clip(log_ratio, -POLICY_LOG_RATIO_LIMIT, POLICY_LOG_RATIO_LIMIT))
     clipped = mx.clip(ratio, 1.0 - float(clip_eps), 1.0 + float(clip_eps))
     loss = (-mx.minimum(ratio * advantages, clipped * advantages) * mask).sum() / count
     return loss, _policy_stats(batch, logprobs, ratio, loss)
@@ -57,8 +64,9 @@ def gspo_loss(batch, logprobs, *, clip_eps: float = 3e-4, **_):
 
     mask = batch["response_mask"]
     lengths = mx.maximum(mask.sum(axis=-1), mx.array(1.0))
-    seq_log_ratio = ((logprobs - mx.stop_gradient(logprobs)) * mask).sum(axis=-1) / lengths
-    ratio = mx.exp(seq_log_ratio)
+    log_ratio = mx.where(mask != 0, logprobs - mx.stop_gradient(batch["old_logprobs"]), 0.0)
+    seq_log_ratio = log_ratio.sum(axis=-1) / lengths
+    ratio = mx.exp(mx.clip(seq_log_ratio, -POLICY_LOG_RATIO_LIMIT, POLICY_LOG_RATIO_LIMIT))
     clipped = mx.clip(ratio, 1.0 - float(clip_eps), 1.0 + float(clip_eps))
     seq_advantage = (batch["advantages"] * mask).sum(axis=-1) / lengths
     loss = -mx.minimum(ratio * seq_advantage, clipped * seq_advantage).mean()

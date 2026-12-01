@@ -106,7 +106,7 @@ def test_packed_attention_contexts_are_independent_but_gspo_uses_trajectory_ids(
     routes = packed["packed_routing_replay"].flatten().tolist()
     assert routes[:9] == [0, 0, -1, 1, 1, 1, -1, 2, -1]
 
-    logprobs = torch.full((6,), -1.0, requires_grad=True)
+    logprobs = packed["packed_logprobs"].clone().requires_grad_()
     loss, stats = gspo_loss_fn(packed, logprobs)
     loss.backward()
 

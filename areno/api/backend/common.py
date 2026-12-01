@@ -35,6 +35,9 @@ class MetricReduction(str, Enum):
 
 LOGP_METRIC_WEIGHT = "_logp_metric_weight"
 
+# Bound the exponent input before applying the objective's ratio clipping.
+POLICY_LOG_RATIO_LIMIT = 20.0
+
 # OPD k3 bounds only the exponent input, never the loss output.
 OPD_K3_DELTA_MIN = -20.0
 OPD_K3_DELTA_MAX = 5.0
@@ -187,6 +190,7 @@ __all__ = [
     "MetricReduction",
     "OPD_K3_DELTA_MAX",
     "OPD_K3_DELTA_MIN",
+    "POLICY_LOG_RATIO_LIMIT",
     "reduce_microbatch_metrics",
     "train_microbatches",
     "train_sequence_ids",
