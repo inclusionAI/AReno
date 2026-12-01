@@ -5,7 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from areno.api.backend.common import LOGP_METRIC_WEIGHT, OPD_K3_DELTA_MAX, OPD_K3_DELTA_MIN, TrainMetric
+from areno.api.backend.common import (
+    LOGP_METRIC_WEIGHT,
+    OPD_K3_DELTA_MAX,
+    OPD_K3_DELTA_MIN,
+    POLICY_LOG_RATIO_LIMIT,
+    TrainMetric,
+)
 
 if TYPE_CHECKING:
     import torch
@@ -163,13 +169,15 @@ def grpo_loss_fn(data_pack, logprobs, *, clip_eps: float = 0.2):
     import torch
 
     layout = response_layout(data_pack, logprobs, need_old_logprobs=True, need_advantages=True, need_sequences=True)
-    ratio = torch.exp(logprobs - logprobs.detach())
+    mask = layout.response_mask.bool()
+    log_ratio = torch.where(mask, logprobs - layout.old_logprobs.detach(), 0.0)
+    ratio = log_ratio.clamp(-POLICY_LOG_RATIO_LIMIT, POLICY_LOG_RATIO_LIMIT).exp()
     clipped = torch.clamp(ratio, 1.0 - float(clip_eps), 1.0 + float(clip_eps))
     loss = (
         -torch.min(ratio * layout.advantages, clipped * layout.advantages) * layout.response_mask
     ).sum() / layout.valid_count
-    valid_ratio = ratio[layout.response_mask.bool()]
-    difference = layout.old_logprobs - logprobs.detach()
+    valid_ratio = ratio[mask]
+    difference = -log_ratio.detach()
     return loss, {
         "policy_loss": loss.detach(),
         "total_loss": loss.detach(),
@@ -193,11 +201,13 @@ def gspo_loss_fn(data_pack, logprobs, *, clip_eps: float = 3e-4):
     import torch
 
     layout = response_layout(data_pack, logprobs, need_old_logprobs=True, need_advantages=True, need_sequences=True)
-    seq_ratio = torch.exp(sequence_sum(logprobs - logprobs.detach(), layout) / layout.response_len)
+    log_ratio = torch.where(layout.response_mask.bool(), logprobs - layout.old_logprobs.detach(), 0.0)
+    seq_log_ratio = sequence_sum(log_ratio, layout) / layout.response_len
+    seq_ratio = seq_log_ratio.clamp(-POLICY_LOG_RATIO_LIMIT, POLICY_LOG_RATIO_LIMIT).exp()
     clipped = torch.clamp(seq_ratio, 1.0 - float(clip_eps), 1.0 + float(clip_eps))
     seq_advantage = sequence_sum(layout.advantages, layout) / layout.response_len
     loss = -torch.min(seq_ratio * seq_advantage, clipped * seq_advantage).mean()
-    difference = layout.old_logprobs - logprobs.detach()
+    difference = -log_ratio.detach()
     return loss, {
         "policy_loss": loss.detach(),
         "total_loss": loss.detach(),
