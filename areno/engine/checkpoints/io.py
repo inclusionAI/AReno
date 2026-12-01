@@ -262,15 +262,20 @@ class _SplitColumnGatherTask(_CheckpointTensorTask):
     after each sub-tensor is re-shaped to the full TP size).
     """
 
-    def __init__(self, parts: list[torch.Tensor]):
+    def __init__(self, parts: list[torch.Tensor], *, transpose: bool = False):
         self.parts = [part.detach().contiguous() for part in parts]
         self.row_sizes = [part.shape[0] for part in self.parts]
         self._gathered: torch.Tensor | None = None
+        self.transpose = transpose
+
+    def _materialize_parts(self, parts: list[torch.Tensor]) -> torch.Tensor:
+        tensor = torch.cat(parts, dim=0)
+        return _tensor_to_cpu(tensor.t().contiguous() if self.transpose else tensor.contiguous())
 
     def materialize(self, key: str) -> torch.Tensor | None:
         ctx = get_tp_context()
         if ctx.world_size == 1:
-            return _tensor_to_cpu(torch.cat(self.parts, dim=0).contiguous()) if _owns_checkpoint_tensor(key) else None
+            return self._materialize_parts(self.parts) if _owns_checkpoint_tensor(key) else None
         if self._gathered is None:
             self._gathered = _all_gather_tensor_parallel(torch.cat(self.parts, dim=0).contiguous())
         if not _owns_checkpoint_tensor(key):
@@ -284,7 +289,7 @@ class _SplitColumnGatherTask(_CheckpointTensorTask):
             full_shape = (ctx.world_size * row_size, *shard.shape[2:])
             outputs.append(shard.reshape(full_shape).contiguous())
             offset += row_size
-        return _tensor_to_cpu(torch.cat(outputs, dim=0).contiguous())
+        return self._materialize_parts(outputs)
 
     def policy_layout(self) -> PolicyTensorLayout:
         ctx = get_tp_context()
@@ -798,13 +803,15 @@ def gather_tensor_parallel_column_tensors(tensors: list[torch.Tensor]) -> list[_
     return [task.result(i) for i in range(len(tensors))]
 
 
-def gather_tensor_parallel_split_column_tensor(tensor: torch.Tensor, sizes: list[int]) -> _CheckpointTensorTask | None:
+def gather_tensor_parallel_split_column_tensor(
+    tensor: torch.Tensor, sizes: list[int], *, transpose: bool = False
+) -> _CheckpointTensorTask | None:
     """Build a lazy gather for a fused tensor that must be re-split before save."""
 
     ctx = get_tp_context()
     if ctx.dp_rank != 0 and not _POLICY_PLAN_ACTIVE.get():
         return None
-    return _SplitColumnGatherTask(list(tensor.detach().split(sizes, dim=0)))
+    return _SplitColumnGatherTask(list(tensor.detach().split(sizes, dim=0)), transpose=transpose)
 
 
 def gather_tensor_parallel_ranged_tensor(

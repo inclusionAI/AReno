@@ -168,10 +168,17 @@ def tiled_forward(
     lse=None,
     prefix=None,
     value_dim=None,
+    fixed_tiles=False,
 ):
     tokens, heads, dim = q.shape
     dv = value_dim if value_dim is not None else (v.shape[-1] if table is None else update_v.shape[-1])
-    if table is not None and prefix is None and heads // k.shape[-2] <= 16 and table.shape[1] * k.shape[1] >= 512:
+    if (
+        not fixed_tiles
+        and table is not None
+        and prefix is None
+        and heads // k.shape[-2] <= 16
+        and table.shape[1] * k.shape[1] >= 512
+    ):
         return split_decode(q, k, v, bounds, table, update_k, update_v, window, scale)
     out = q.new_empty((tokens, heads, dv))
     packed = table is None or prefix is not None
@@ -180,7 +187,8 @@ def tiled_forward(
     # warp-level MMA. Keep the same accumulation order across both paths.
     block_m = 16
     # A 512-wide head needs smaller query and KV tiles to fit shared memory.
-    if packed and dim < 512:
+    # Fixed tiles also keep the packed MMA layout identical to paged decode.
+    if packed and dim < 512 and not fixed_tiles:
         block_m = 32 if torch.cuda.get_device_capability(q.device)[0] == 9 else 64
     tiles = triton.cdiv(tokens, block_m) + sequences - 1 if packed else tokens
     if tokens:
@@ -334,9 +342,9 @@ def _backward(
 
 class PackedAttention(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, q, k, v, bounds, window, scale):
+    def forward(ctx, q, k, v, bounds, window, scale, fixed_tiles=False):
         lse = q.new_empty(q.shape[:2], dtype=torch.float32)
-        out = tiled_forward(q, k, v, bounds, window, scale, lse=lse)
+        out = tiled_forward(q, k, v, bounds, window, scale, lse=lse, fixed_tiles=fixed_tiles)
         ctx.save_for_backward(q, k, v, out, lse, bounds)
         ctx.window, ctx.scale = window, scale
         return out
@@ -377,7 +385,7 @@ class PackedAttention(torch.autograd.Function):
             )
             for heads, query in [(h, True), (kv, False)]:
                 _backward[(triton.cdiv(t, block) + seq - 1, heads)](*args, query, num_warps=4, num_stages=1)
-        return dq, dk, dv, None, None, None
+        return (dq, dk, dv, None, None, None, None)[: len(ctx.needs_input_grad)]
 
 
 @triton.jit

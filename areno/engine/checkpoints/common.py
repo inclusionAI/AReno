@@ -64,6 +64,7 @@ class TopLevelSpec:
     lm_head_attr: str = "lm_head.weight"
     optional_vocab: tuple[ReplicatedTensorSpec, ...] = ()
     optional_replicated: tuple[ReplicatedTensorSpec, ...] = ()
+    replicated: tuple[ReplicatedTensorSpec, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +90,7 @@ class ParallelTensorSpec:
     key: str
     attr: str
     dim: int
+    transpose: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +121,7 @@ class PackedSectionColumnSpec:
     tensor_attr: str
     global_sizes_attr: str
     local_sizes_attr: str
+    transpose: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -373,7 +376,7 @@ def load_embedding_norm_head(
 
     # Only prefetch small replicated tensors. Vocab-sharded tensors are read
     # through safetensors slices below so TP ranks do not materialize full rows.
-    keys = [spec.norm_key]
+    keys = [spec.norm_key, *(value.key for value in spec.replicated)]
     for optional in spec.optional_replicated:
         if optional_attr_path(model, optional.attr) is not None and optional.key in index.weight_map:
             keys.append(optional.key)
@@ -388,6 +391,7 @@ def load_embedding_norm_head(
     else:
         _copy_vocab_shard_from_index(lm_head_weight, index, spec.lm_head_key, rank, world_size)
     attr_path(model, spec.norm_attr).copy_(index.get_tensor(spec.norm_key))
+    load_replicated_tensors(model, index, "", spec.replicated)
     # Optional vocab-sharded tensors (per-token biases etc.) follow the same vocab split.
     for optional in spec.optional_vocab:
         dst = optional_attr_path(model, optional.attr)
@@ -407,6 +411,7 @@ def save_embedding_norm_head(tensors: dict[str, torch.Tensor | None], model: nn.
     # Embedding is vocab-sharded; gather along dim 0 back to the full vocab.
     tensors[spec.embedding_key] = gather_tensor_parallel_tensor(embedding.weight, dim=0)
     tensors[spec.norm_key] = rank0_tensor(attr_path(model, spec.norm_attr))
+    save_replicated_tensors(tensors, model, "", spec.replicated)
     if not model.config.tie_word_embeddings:
         tensors[spec.lm_head_key] = gather_tensor_parallel_tensor(attr_path(model, spec.lm_head_attr), dim=0)
     for optional in spec.optional_vocab:
@@ -420,12 +425,14 @@ def save_embedding_norm_head(tensors: dict[str, torch.Tensor | None], model: nn.
 
 
 @torch.no_grad()
-def load_checkpoint_weights(model: nn.Module, model_path: str, spec: CheckpointSpec) -> None:
+def load_checkpoint_weights(
+    model: nn.Module, model_path: str | Path, spec: CheckpointSpec, *, index: SafetensorsIndex | None = None
+) -> None:
     """Load a HF safetensors checkpoint into a tensor-parallel model."""
 
     ctx = get_tp_context()
     extra_lists = _extra_layer_lists(model, spec)
-    index = SafetensorsIndex(model_path)
+    index = index if index is not None else SafetensorsIndex(model_path)
     total_layers = len(model.layers) + sum(len(layers) for layers, _ in extra_lists)
     index.set_progress_total(1 + total_layers, unit="stage", manual=True)
     try:
@@ -722,9 +729,11 @@ def load_layer_op(
         dst.copy_(value.to(device=dst.device, dtype=dst.dtype))
         return
     if isinstance(op, ParallelTensorSpec):
-        _copy_parallel_tensor_from_index(
-            attr_path(module, op.attr), index, key(op.key, prefix), op.dim, rank, world_size
-        )
+        dst = attr_path(module, op.attr)
+        dim = op.dim
+        if op.transpose:
+            dst, dim = dst.t(), 1 - dim
+        _copy_parallel_tensor_from_index(dst, index, key(op.key, prefix), dim, rank, world_size)
         return
     if isinstance(op, MergedColumnSpec):
         load_merged_column_spec(module, index, prefix, op, rank, world_size)
@@ -814,7 +823,12 @@ def save_parallel_tensors(
     """Schedule TP-gather tasks for sharded tensors via the lazy writer."""
 
     for spec in specs:
-        tensors[key(spec.key, prefix)] = gather_tensor_parallel_tensor(attr_path(module, spec.attr), dim=spec.dim)
+        tensor = attr_path(module, spec.attr)
+        dim = spec.dim
+        # Policy sync stays in native layout so its plan retains live views.
+        if spec.transpose and not isinstance(tensors, PolicyTensorStore):
+            tensor, dim = tensor.t(), 1 - dim
+        tensors[key(spec.key, prefix)] = gather_tensor_parallel_tensor(tensor, dim=dim)
 
 
 def _copy_parallel_tensor(dst: torch.Tensor, src: torch.Tensor, dim: int, rank: int, world_size: int) -> None:
@@ -922,12 +936,15 @@ def load_packed_section_column_spec(
         source = handle.get_slice(tensor_key)
         source_shape = tuple(source.get_shape())
         expected_shape = (sum(global_sizes), *dst.shape[1:])
+        if spec.transpose:
+            expected_shape = expected_shape[::-1]
         if source_shape != expected_shape:
             raise ValueError(f"checkpoint tensor {tensor_key} has shape {source_shape}, expected {expected_shape}")
         source_offset = 0
         destination_offset = 0
         for global_size, local_size, (start, end) in zip(global_sizes, local_sizes, ranges, strict=True):
-            shard = source[source_offset + start : source_offset + end]
+            source_rows = slice(source_offset + start, source_offset + end)
+            shard = source[:, source_rows].t() if spec.transpose else source[source_rows]
             dst[destination_offset : destination_offset + local_size].copy_(shard.to(dtype=dst.dtype))
             source_offset += global_size
             destination_offset += local_size
@@ -1011,7 +1028,10 @@ def save_packed_section_column_spec(
         raise ValueError("packed-section sizes are incompatible with the tensor-parallel world size")
     if tensor.shape[0] != sum(local_sizes):
         raise ValueError(f"packed-section source has {tensor.shape[0]} rows, expected {sum(local_sizes)}")
-    tensors[key(spec.key, prefix)] = gather_tensor_parallel_split_column_tensor(tensor, local_sizes)
+    transpose = spec.transpose and not isinstance(tensors, PolicyTensorStore)
+    tensors[key(spec.key, prefix)] = gather_tensor_parallel_split_column_tensor(
+        tensor, local_sizes, transpose=transpose
+    )
 
 
 def save_ranged_split_column_spec(

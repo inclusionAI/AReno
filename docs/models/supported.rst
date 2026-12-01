@@ -22,6 +22,10 @@ family is available on both backends.
      - Routed expert checkpoints with Areno MoE kernels.
    * - GPT-OSS
      - GPT-OSS-20B checkpoints.
+   * - GPT-2
+     - Text completion and training with GPT-2 safetensors checkpoints.
+       GPT-2 uses learned positions and a 1,024-token context for the
+       original OpenAI checkpoints. The original vocabulary uses TP=1.
    * - Qwen3.5
      - Dense text and Qwen3.5-VL image checkpoints.
    * - Qwen3.5-MoE
