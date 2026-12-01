@@ -1,0 +1,28 @@
+tests/test_agentic_trajectory_training_cpu.py
+  s_4c24b27a14d396::t_57f20f099792f5 109
+areno/api/backend/common.py
+  s_4c24b27a14d396::t_eccd4bbd407f86 38-40,193
+areno/api/backend/cuda/losses.py
+  s_4c24b27a14d396::t_6d84bf68a1712d 8-14,172-174,179-180,204-206,210
+areno/api/backend/mlx/losses.py
+  s_4c24b27a14d396::t_e45082951d58a9 8-14,55-56,67-69
+tests/test_losses_rewards_cpu.py
+  s_4c24b27a14d396::t_b6e05decb942da 4,6,10,153-206
+  s_4c24b27a14d396::t_78627beac0e04e 207-208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "dc7cb7ece32bd9fdbb2fc50ba67f1006f5901924",
+  "prompts": {},
+  "sessions": {
+    "s_4c24b27a14d396": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22a4b-34fc-7b91-b779-52a2efb8d12b",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}
