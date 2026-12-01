@@ -349,8 +349,11 @@ def _row_modality_token_mask(
         if mask.ndim == 2:
             mask = mask[row_idx]
         mask = mask.reshape(-1).to(device=row_tokens.device, dtype=torch.bool)
-        if int(mask.numel()) >= int(row_tokens.numel()):
-            return mask[: row_tokens.numel()]
+        # A processor mask describes the prompt. Sampled and padded tokens
+        # appended after that prompt have no associated media embeddings.
+        return torch.nn.functional.pad(
+            mask[: row_tokens.numel()], (0, max(0, row_tokens.numel() - mask.numel())), value=False
+        )
     if token_id is not None:
         return row_tokens == int(token_id)
     return torch.zeros(int(row_tokens.numel()), device=row_tokens.device, dtype=torch.bool)

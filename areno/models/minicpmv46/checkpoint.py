@@ -36,7 +36,7 @@ from areno.engine.parallel.context import get_tp_context
 from areno.models.minicpmv46.model import (
     MiniCPMDecoderLayer,
     MiniCPMFullAttention,
-    MiniCPMGatedDeltaNet,
+    MiniCPMLinearAttention,
     MiniCPMV46ForCausalLM,
 )
 
@@ -202,7 +202,7 @@ def _load_layer(index: SafetensorsIndex, layer: MiniCPMDecoderLayer, prefix: str
     if isinstance(layer.attention, MiniCPMFullAttention):
         _load_full_attention(index, layer.attention, prefix, rank, world_size)
         return
-    if isinstance(layer.attention, MiniCPMGatedDeltaNet):
+    if isinstance(layer.attention, MiniCPMLinearAttention):
         _load_gated_delta_net(index, layer.attention, prefix, rank, world_size)
         return
     raise TypeError(f"unsupported MiniCPM attention module {type(layer.attention)!r}")
@@ -227,7 +227,7 @@ def _save_layer(tensors: dict[str, torch.Tensor | None], layer: MiniCPMDecoderLa
     if isinstance(layer.attention, MiniCPMFullAttention):
         _save_full_attention(tensors, layer.attention, prefix)
         return
-    if isinstance(layer.attention, MiniCPMGatedDeltaNet):
+    if isinstance(layer.attention, MiniCPMLinearAttention):
         _save_gated_delta_net(tensors, layer.attention, prefix)
         return
     raise TypeError(f"unsupported MiniCPM attention module {type(layer.attention)!r}")
@@ -265,7 +265,7 @@ def _load_full_attention(
 
 
 def _load_gated_delta_net(
-    index: SafetensorsIndex, attn: MiniCPMGatedDeltaNet, prefix: str, rank: int, world_size: int
+    index: SafetensorsIndex, attn: MiniCPMLinearAttention, prefix: str, rank: int, world_size: int
 ) -> None:
     qkv = index.get_tensor(f"{prefix}.linear_attn.in_proj_qkv.weight")
     q, k, v = qkv.split((attn.key_dim, attn.key_dim, attn.value_dim), dim=0)
@@ -342,7 +342,7 @@ def _save_full_attention(tensors: dict[str, torch.Tensor | None], attn: MiniCPMF
     )
 
 
-def _save_gated_delta_net(tensors: dict[str, torch.Tensor | None], attn: MiniCPMGatedDeltaNet, prefix: str) -> None:
+def _save_gated_delta_net(tensors: dict[str, torch.Tensor | None], attn: MiniCPMLinearAttention, prefix: str) -> None:
     q_size, k_size, v_size, z_size = attn.in_proj_qkvz.local_out_features
     qkv = attn.in_proj_qkvz.weight[: q_size + k_size + v_size]
     z = attn.in_proj_qkvz.weight[q_size + k_size + v_size : q_size + k_size + v_size + z_size]

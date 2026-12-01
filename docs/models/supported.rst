@@ -38,7 +38,9 @@ family is available on both backends.
        serving and training.
    * - MiniCPM-family adapters
      - MiniCPM-family text and vision adapters used by the local training
-       stack.
+       stack, including dense MiniCPM-V 4.7 with image and video inputs and
+       canvas M-RoPE. Multimodal training freezes the vision tower and merger by
+       default.
    * - Phi-4 Multimodal
      - Native text, image, audio, and combined image/audio support for
        ``phi4mm`` checkpoints, including the SigLIP vision tower, Conformer
@@ -58,3 +60,18 @@ family is available on both backends.
 
 For the common media message format and runtime behavior, see
 :doc:`../concepts/multimodal-inputs`.
+
+MiniCPM-V 4.7 1B validation
+---------------------------
+
+The original BF16 checkpoint was tested in Docker on one NVIDIA GB10 with
+native CUDA attention and CUDA graph decoding. Text, image, and video
+inference passed smoke tests before and after checkpoint reload.
+Canvas M-RoPE positions matched Transformers for image, video, and mixed
+image/video inputs.
+
+Three GSPO optimizer steps, one per input type, each reported
+``logp_abs_diff_mean = 0.0`` between rollout and training. With the vision
+tower and merger frozen, all 459 visual weight tensors remained byte-for-byte
+identical in the saved checkpoint. Text-side gradients were nonzero, and
+24 text MLP weight tensors changed.

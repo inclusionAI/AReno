@@ -15,6 +15,7 @@ CHECKPOINTS = {
     "gemma4": "google/gemma-4-E2B-it",
     "llama": "meta-llama/Llama-3.2-1B-Instruct",
     "minicpmv46": "openbmb/MiniCPM-V-4.6",
+    "minicpmv47": "openbmb/MiniCPM-V-4.7-1B",
     "olmo2": "allenai/OLMo-2-0425-1B-Instruct",
     "phi4mm": "microsoft/Phi-4-multimodal-instruct",
     "bailing_moe_v3": "inclusionAI/Ling-3.0-tiny",

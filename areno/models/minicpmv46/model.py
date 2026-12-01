@@ -60,6 +60,7 @@ from areno.models._shared.dynamo_wrappers import (
     _require_fla_gdn,
 )
 from areno.models.base import CausalLMOutput, ModelAdapter
+from areno.models.qwen3_5.model import Qwen35GatedDeltaNet, _position_ids_from_features
 
 # MiniCPM-V-4.6 uses the Qwen3.5 hybrid text topology.  Keep these defaults
 # for old configs which predate the explicit linear-* fields.
@@ -415,6 +416,8 @@ class MiniCPMFullAttention(nn.Module):
             config.rope_theta,
             config.partial_rotary_factor,
             is_neox_style=True,
+            mrope_section=config.mrope_section,
+            mrope_interleaved=config.mrope_interleaved,
         )
         self.attn_backend = config.attn_backend
         self.train_backend = build_train_attention_backend(self.attn_backend)
@@ -768,6 +771,9 @@ class MiniCPMGatedDeltaNet(nn.Module):
             self.conv_cache.zero_()
 
 
+MiniCPMLinearAttention = MiniCPMGatedDeltaNet | Qwen35GatedDeltaNet
+
+
 class MiniCPMDecoderLayer(nn.Module):
     """One MiniCPM-V-4.6 decoder block: pre-norm attention (full or GDN) +
     pre-norm GatedMLP."""
@@ -777,11 +783,12 @@ class MiniCPMDecoderLayer(nn.Module):
         # Layer type comes from the HF config's ``layer_types`` list.
         layer_type = (config.layer_types or ())[layer_idx]
         self.input_layernorm = RMSNorm(config.hidden_size, config.rms_norm_eps)
-        self.attention = (
-            MiniCPMFullAttention(config, layer_idx)
-            if layer_type == "full_attention"
-            else MiniCPMGatedDeltaNet(config, layer_idx)
-        )
+        if layer_type == "full_attention":
+            self.attention = MiniCPMFullAttention(config, layer_idx)
+        elif config.model_type == "minicpmv47":
+            self.attention = Qwen35GatedDeltaNet(config, layer_idx)
+        else:
+            self.attention = MiniCPMGatedDeltaNet(config, layer_idx)
         self.post_attention_layernorm = RMSNorm(config.hidden_size, config.rms_norm_eps)
         self.mlp = GatedMLP(config)
 
@@ -921,6 +928,12 @@ class MiniCPMV46ForCausalLM(nn.Module):
         defer_lm_head: bool = False,
         logits_indices: torch.Tensor | None = None,
     ) -> CausalLMOutput:
+        if self.config.mrope_section is not None and features is not None:
+            media_positions = _position_ids_from_features(
+                features, batch=input_ids.shape[0], seqlen=input_ids.shape[1], device=input_ids.device
+            )
+            if media_positions is not None:
+                position_ids = media_positions
         if position_ids is None:
             position_ids = torch.arange(input_ids.shape[1], device=input_ids.device).unsqueeze(0).expand_as(input_ids)
         hidden_states = self.embed_tokens(input_ids)
@@ -1148,7 +1161,7 @@ class MiniCPMV46ForCausalLM(nn.Module):
         slots = slots.to(device=next(self.parameters()).device, dtype=torch.long)
         for layer in self.layers:
             attn = layer.attention
-            if isinstance(attn, MiniCPMGatedDeltaNet):
+            if isinstance(attn, MiniCPMLinearAttention):
                 attn.state_cache.index_fill_(0, slots, 0)
                 attn.conv_cache.index_fill_(0, slots, 0)
 
@@ -1164,7 +1177,7 @@ class MiniCPMV46ForCausalLM(nn.Module):
                     attn.v_cache = attn.v_cache.cpu()
                 # Drop the lazily-built backend so it gets rebuilt for the new device.
                 attn.infer_backend = None
-            elif isinstance(attn, MiniCPMGatedDeltaNet):
+            elif isinstance(attn, MiniCPMLinearAttention):
                 if attn.state_cache.numel() > 0:
                     attn.state_cache = attn.state_cache.cpu()
                 if attn.conv_cache.numel() > 0:

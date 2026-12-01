@@ -55,6 +55,11 @@ def load_processor(model_path: str | Path):
     except ImportError:
         return None
     try:
-        return AutoProcessor.from_pretrained(model_path, trust_remote_code=True)
+        processor = AutoProcessor.from_pretrained(model_path, trust_remote_code=True)
     except Exception:
         return None
+    if type(processor).__name__ == "MiniCPMV4_7Processor":
+        from areno.models.minicpmv47.processing import configure_video_decoder
+
+        configure_video_decoder(processor)
+    return processor

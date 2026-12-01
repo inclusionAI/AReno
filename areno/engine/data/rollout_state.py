@@ -600,15 +600,17 @@ def _slice_prompt_multimodal_features(
     }
     payload_features["modality_token_offsets"] = modality_offsets
     payload_features["modality_token_counts"] = modality_counts
-    payload_features["image_token_offset"] = modality_offsets.get("image", 0)
-    payload_features["image_token_count"] = modality_counts.get("image", 0)
+    # The shared visual embedding stream may also contain video tokens, as
+    # indicated by the processor's explicit visual token mask.
+    image_start = sum(image_mask[:cursor])
+    payload_features["image_token_offset"] = image_start
+    payload_features["image_token_count"] = image_count
     payload_features["audio_token_offset"] = modality_offsets.get("audio", 0)
     payload_features["audio_token_count"] = modality_counts.get("audio", 0)
 
     if image_embeds is not None:
         if image_embeds.ndim != 2:
             raise ValueError("image_embeds must have shape (num_image_tokens, hidden_size)")
-        image_start = sum(image_mask[:cursor])
         image_end = image_start + image_count
         if int(image_embeds.shape[0]) < image_end:
             raise ValueError("image_embeds has fewer rows than image placeholder tokens")
