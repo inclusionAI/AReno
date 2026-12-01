@@ -53,7 +53,7 @@ def encode_multimodal_prompt(
 
     if processor is None:
         raise ValueError("multimodal rows require a checkpoint processor")
-    if _record_requires_native_multimodal(record):
+    if uses_minicpmv47_processor(processor) or _record_requires_native_multimodal(record):
         messages = record.get("messages")
         if not isinstance(messages, list):
             prompt = str(record.get(prompt_key, ""))
@@ -143,7 +143,15 @@ def encode_processor_messages(
         features["modality_token_ids"] = token_ids
         if token_ids.get("image") is not None:
             features["image_token_id"] = token_ids["image"]
+    if uses_minicpmv47_processor(processor):
+        from areno.models.minicpmv47.processing import prepare_media_features
+
+        prepare_media_features(processor, tokens, features)
     return tokens, features or None
+
+
+def uses_minicpmv47_processor(processor: Any) -> bool:
+    return type(processor).__name__ == "MiniCPMV4_7Processor"
 
 
 def _encode_phi4mm_messages(

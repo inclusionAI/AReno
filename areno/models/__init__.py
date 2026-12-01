@@ -67,6 +67,13 @@ def _register_minicpmv46() -> None:
     register_adapter(MiniCPMV46Adapter())
 
 
+def _register_minicpmv47() -> None:
+    from areno.models.minicpmv47 import MiniCPMV47Adapter
+    from areno.models.registry import register_adapter
+
+    register_adapter(MiniCPMV47Adapter())
+
+
 def _register_olmo2() -> None:
     from areno.models.olmo2 import Olmo2Adapter
     from areno.models.registry import register_adapter
@@ -91,6 +98,7 @@ _GROUPS = {
     "bailing_v3": _register_bailing_v3,
     "gemma4": _register_gemma4,
     "minicpmv46": _register_minicpmv46,
+    "minicpmv47": _register_minicpmv47,
     "olmo2": _register_olmo2,
 }
 _MODEL_GROUPS = {
@@ -100,6 +108,7 @@ _MODEL_GROUPS = {
     "bailing_moe_v3": "bailing_v3",
     "gemma4_unified": "gemma4",
     "minicpmv4_6": "minicpmv46",
+    "minicpmv4_7": "minicpmv47",
     "qwen3_moe": "qwen3",
     "qwen3_5_moe": "qwen3_5",
     "qwen3_5_vl": "qwen3_5",

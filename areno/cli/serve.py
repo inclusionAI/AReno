@@ -814,9 +814,9 @@ def _encode_messages_with_features(
         )
     if processor is None:
         raise ValueError("multimodal input requires a checkpoint processor")
-    from areno.api.multimodal import encode_processor_messages
+    from areno.api.multimodal import encode_processor_messages, uses_minicpmv47_processor
 
-    if _messages_have_audio_or_video(payload):
+    if uses_minicpmv47_processor(processor) or _messages_have_audio_or_video(payload):
         return encode_processor_messages(processor, payload, tools=tools)
     images = _load_message_images(payload)
     text = _processor_chat_text(processor, payload, tools=tools)

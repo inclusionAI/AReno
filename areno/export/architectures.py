@@ -553,7 +553,17 @@ def build_architecture(
         config.get("vision_config")
         or config.get("audio_config")
         or kind
-        in {"qwen3_5_vl", "qwen3_5_moe_vl", "phi4mm", "phi4_multimodal", "minicpmv4_6", "minicpmv46", "gemma4_unified"}
+        in {
+            "qwen3_5_vl",
+            "qwen3_5_moe_vl",
+            "phi4mm",
+            "phi4_multimodal",
+            "minicpmv4_6",
+            "minicpmv46",
+            "minicpmv4_7",
+            "minicpmv47",
+            "gemma4_unified",
+        }
     ):
         raise ValueError("multimodal GGUF export is not implemented; refusing to omit vision/audio weights")
     if kind not in _ARCHITECTURES:
