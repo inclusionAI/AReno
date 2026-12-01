@@ -58,12 +58,19 @@ class TrainAttentionBackend(nn.Module, ABC):
 class FlashAttnTrainAttentionBackend(TrainAttentionBackend):
     """FlashAttention backend shared by padded and varlen packed training."""
 
-    def __init__(self, attn_backend: AttnBackend = "flash", *, native_train_matches_rollout: bool | None = None):
+    def __init__(
+        self,
+        attn_backend: AttnBackend = "flash",
+        *,
+        native_train_matches_rollout: bool | None = None,
+        fixed_native_tiles: bool = False,
+    ):
         super().__init__()
         self.attn_backend = attn_backend
         self.native_train_matches_rollout = (
             attn_backend == "native" if native_train_matches_rollout is None else native_train_matches_rollout
         )
+        self.fixed_native_tiles = fixed_native_tiles
 
     def forward(
         self,
@@ -84,26 +91,27 @@ class FlashAttnTrainAttentionBackend(TrainAttentionBackend):
             and v.shape[-1] <= q.shape[-1]
             and q.shape[-2] % k.shape[-2] == 0
             and k.shape[-2] == v.shape[-2]
-            and meta is not None
-            and meta.cu_seqlens is not None
-            and not meta.bi_attn
+            and (meta is None or not meta.bi_attn)
+            and (self.fixed_native_tiles or (meta is not None and meta.cu_seqlens is not None))
         ):
             from areno.accel.kernels.native_attention import PackedAttention, tiled_forward
 
             window = _native_window_left(window_size or (-1, -1))
-            forward = (
-                PackedAttention.apply
-                if torch.is_grad_enabled() and any(t.requires_grad for t in (q, k, v))
-                else tiled_forward
-            )
-            out = forward(
+            bounds = meta.cu_seqlens if meta is not None else None
+            if bounds is None:
+                bounds = torch.arange(q.shape[0] + 1, device=q.device, dtype=torch.int32) * q.shape[1]
+            args = (
                 q.reshape(-1, *q.shape[-2:]).contiguous(),
                 k.reshape(-1, *k.shape[-2:]).contiguous(),
                 v.reshape(-1, *v.shape[-2:]).contiguous(),
-                meta.cu_seqlens.contiguous(),
+                bounds.contiguous(),
                 -1 if window is None else window,
                 q.shape[-1] ** -0.5 if softmax_scale is None else softmax_scale,
             )
+            if torch.is_grad_enabled() and any(t.requires_grad for t in (q, k, v)):
+                out = PackedAttention.apply(*args, self.fixed_native_tiles)
+            else:
+                out = tiled_forward(*args, fixed_tiles=self.fixed_native_tiles)
             return out.view(*q.shape[:-1], v.shape[-1])
         call = build_attention_call(q, k, v, window_size, softmax_scale)
         # Sliding attention and recurrent/linear layers keep their existing semantics.
@@ -158,13 +166,17 @@ class FlashAttnTrainAttentionBackend(TrainAttentionBackend):
 
 
 def build_train_attention_backend(
-    attn_backend: AttnBackend = "native", *, native_train_matches_rollout: bool | None = None
+    attn_backend: AttnBackend = "native",
+    *,
+    native_train_matches_rollout: bool | None = None,
+    fixed_native_tiles: bool = False,
 ) -> TrainAttentionBackend:
     """Build the selected training attention backend."""
 
     return FlashAttnTrainAttentionBackend(
         attn_backend=attn_backend,
         native_train_matches_rollout=native_train_matches_rollout,
+        fixed_native_tiles=fixed_native_tiles,
     )
 
 

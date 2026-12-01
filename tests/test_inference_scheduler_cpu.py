@@ -9,6 +9,7 @@ import torch
 import areno.engine.inference as inference_mod
 import areno.engine.worker as worker_mod
 from areno.engine.api import ArenoEngine, _merge_async_dp_rollouts
+from areno.engine.config import ModelConfig
 from areno.engine.data import SamplingParams
 from areno.engine.data.rollout_state import InferenceBatchState
 from areno.engine.inference import InferCacheSpec, InferenceManager
@@ -150,7 +151,9 @@ def test_long_prompt_prefill_is_bounded_without_shortening_rows(asynchronous):
 
     engine = object.__new__(ArenoEngine)
     engine.cluster = Cluster()
-    engine.config = SimpleNamespace(tp_size=1, dp_size=1, runtime=SimpleNamespace(kv_block_size=256))
+    engine.config = SimpleNamespace(
+        model=ModelConfig(), tp_size=1, dp_size=1, runtime=SimpleNamespace(kv_block_size=256)
+    )
     prompts = [[index] * 32769 for index in range(4)]
     kwargs = dict(max_new_tokens=1, max_running_prompts=4)
     result = (
@@ -507,7 +510,9 @@ def test_async_single_request_payload_uses_configured_local_capacity():
     cluster = ClusterStub()
     engine = object.__new__(ArenoEngine)
     engine.cluster = cluster
-    engine.config = SimpleNamespace(tp_size=1, dp_size=2, runtime=SimpleNamespace(kv_block_size=16))
+    engine.config = SimpleNamespace(
+        model=ModelConfig(), tp_size=1, dp_size=2, runtime=SimpleNamespace(kv_block_size=16)
+    )
 
     result = asyncio.run(
         engine._generate_rollout_async_once(
@@ -548,7 +553,9 @@ def test_async_rollout_submits_rows_beyond_running_capacity_as_worker_pending():
     cluster = ClusterStub()
     engine = object.__new__(ArenoEngine)
     engine.cluster = cluster
-    engine.config = SimpleNamespace(tp_size=1, dp_size=1, runtime=SimpleNamespace(kv_block_size=16))
+    engine.config = SimpleNamespace(
+        model=ModelConfig(), tp_size=1, dp_size=1, runtime=SimpleNamespace(kv_block_size=16)
+    )
 
     result = asyncio.run(
         engine._generate_rollout_async_once(
@@ -590,7 +597,9 @@ def test_blocking_rollout_submits_rows_beyond_running_capacity_as_worker_pending
     cluster = ClusterStub()
     engine = object.__new__(ArenoEngine)
     engine.cluster = cluster
-    engine.config = SimpleNamespace(tp_size=1, dp_size=1, runtime=SimpleNamespace(kv_block_size=16))
+    engine.config = SimpleNamespace(
+        model=ModelConfig(), tp_size=1, dp_size=1, runtime=SimpleNamespace(kv_block_size=16)
+    )
 
     result = engine.generate_rollout(
         [[1], [2], [3], [4]],
@@ -631,7 +640,9 @@ def test_async_single_prompt_requests_round_robin_across_dp_ranks():
     cluster = ClusterStub()
     engine = object.__new__(ArenoEngine)
     engine.cluster = cluster
-    engine.config = SimpleNamespace(tp_size=1, dp_size=4, runtime=SimpleNamespace(kv_block_size=16))
+    engine.config = SimpleNamespace(
+        model=ModelConfig(), tp_size=1, dp_size=4, runtime=SimpleNamespace(kv_block_size=16)
+    )
 
     async def run_requests():
         return [

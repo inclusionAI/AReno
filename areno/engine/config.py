@@ -207,6 +207,7 @@ class ModelConfig:
     rms_norm_eps: float = 1e-6
     rope_theta: float = 1_000_000.0
     max_position_embeddings: int = 40960
+    learned_position_embeddings: bool = False
     tie_word_embeddings: bool = False
     qkv_bias: bool = False
     qk_norm: bool = True

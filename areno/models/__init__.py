@@ -88,7 +88,15 @@ def _register_gpt_oss() -> None:
     register_adapter(GptOssAdapter())
 
 
+def _register_gpt2() -> None:
+    from areno.models.gpt2 import Gpt2Adapter
+    from areno.models.registry import register_adapter
+
+    register_adapter(Gpt2Adapter())
+
+
 _GROUPS = {
+    "gpt2": _register_gpt2,
     "gpt_oss": _register_gpt_oss,
     "llama": _register_llama,
     "qwen3": _register_qwen3,

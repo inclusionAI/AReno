@@ -267,6 +267,16 @@ class ArenoEngine:
         )
         return cls(cfg, start=start, cluster_kwargs=cluster_kwargs)
 
+    def _rollout_cache_len(self, prompts: list[list[int]], max_new_tokens: int, requested: int) -> int:
+        actual = max(len(prompt) for prompt in prompts) + max_new_tokens
+        model = self.config.model
+        if getattr(model, "learned_position_embeddings", False):
+            limit = int(model.max_position_embeddings)
+            if actual > limit:
+                raise ValueError(f"prompt and completion exceed the model's {limit}-token position table")
+            return min(max(actual, requested), limit)
+        return max(actual, requested)
+
     def generate_rollout(
         self,
         prompts: list[list[int]],
@@ -321,10 +331,7 @@ class ArenoEngine:
         prompt_indices_by_dp = split_list_by_dp(list(range(len(prompts))), dp_size)
         # The payload may contain more pending rows than the KV pool can run at
         # once. Keep allocation bounded by the configured capacity.
-        max_cache_len = max(
-            max(len(prompt) + max_new_tokens for prompt in prompts),
-            rollout_max_cache_len,
-        )
+        max_cache_len = self._rollout_cache_len(prompts, max_new_tokens, rollout_max_cache_len)
         max_blocks_per_seq = ceil_div(max_cache_len, self.config.runtime.kv_block_size)
         # Blocking RPC: returns one result per rank after every prompt finishes
         # (or the cancel flag fires).
@@ -455,10 +462,7 @@ class ArenoEngine:
             _split_list_by_dp_with_offset(prompt_features, dp_size, dp_start) if prompt_features is not None else None
         )
         prompt_indices_by_dp = _split_list_by_dp_with_offset(list(range(len(prompts))), dp_size, dp_start)
-        max_cache_len = max(
-            max(len(prompt) + max_new_tokens for prompt in prompts),
-            rollout_max_cache_len,
-        )
+        max_cache_len = self._rollout_cache_len(prompts, max_new_tokens, rollout_max_cache_len)
         max_blocks_per_seq = ceil_div(max_cache_len, self.config.runtime.kv_block_size)
         payload = RolloutPayload(
             prompts_by_dp=prompts_by_dp,

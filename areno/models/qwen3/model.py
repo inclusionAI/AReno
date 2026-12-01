@@ -413,12 +413,14 @@ class Qwen3ForCausalLM(nn.Module):
 
     supports_prefill_logits_indices = True
 
-    def __init__(self, config: ModelConfig):
+    def __init__(
+        self, config: ModelConfig, *, layer_cls: type[nn.Module] = QwenDecoderLayer, norm: nn.Module | None = None
+    ):
         super().__init__()
         self.config = config
         self.embed_tokens = VocabParallelEmbedding(config.vocab_size, config.hidden_size, dtype=config.dtype)
-        self.layers = nn.ModuleList([QwenDecoderLayer(config, i) for i in range(config.num_hidden_layers)])
-        self.norm = RMSNorm(config.hidden_size, config.rms_norm_eps)
+        self.layers = nn.ModuleList([layer_cls(config, i) for i in range(config.num_hidden_layers)])
+        self.norm = norm if norm is not None else RMSNorm(config.hidden_size, config.rms_norm_eps)
         # Optional weight tying with embed_tokens is wired up by the runtime
         # based on config.tie_word_embeddings; LM head allocates its own weight
         # otherwise.
@@ -433,10 +435,14 @@ class Qwen3ForCausalLM(nn.Module):
         defer_lm_head: bool = False,
         logits_indices: torch.Tensor | None = None,
     ) -> CausalLMOutput:
+        if self.config.learned_position_embeddings and infer_meta is None:
+            length = input_ids.shape[-1] if train_meta is None else train_meta.max_seqlen
+            if length is not None and length > self.config.max_position_embeddings:
+                raise ValueError(f"sequence exceeds the {self.config.max_position_embeddings}-token position table")
         if position_ids is None:
             # Default to monotonic 0..S-1 positions broadcast across the batch.
             position_ids = torch.arange(input_ids.shape[1], device=input_ids.device).unsqueeze(0).expand_as(input_ids)
-        hidden_states = self.embed_tokens(input_ids)
+        hidden_states = self.embed_inputs(input_ids, position_ids)
         use_sequence_parallel = bool(train_meta is not None and train_meta.sequence_parallel)
         if use_sequence_parallel:
             # Split sequence dim across TP ranks before entering the SP region.
@@ -461,6 +467,9 @@ class Qwen3ForCausalLM(nn.Module):
                 self.lm_head, hidden_states, defer=defer_lm_head, logits_indices=logits_indices
             )
         return CausalLMOutput(logits_shard=logits_shard, hidden_states=hidden_states)
+
+    def embed_inputs(self, input_ids: torch.Tensor, position_ids: torch.Tensor) -> torch.Tensor:
+        return self.embed_tokens(input_ids)
 
     def set_kv_caches(
         self, kv_caches: list[tuple[torch.Tensor, torch.Tensor]], *, num_slots: int | None = None

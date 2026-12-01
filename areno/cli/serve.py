@@ -233,6 +233,9 @@ class _CudaServeRuntime:
             base_model_name_or_path=base_model_name_or_path,
         )
         self.max_model_len = int(self._engine.config.model.max_position_embeddings)
+        self.learned_position_embeddings = bool(
+            getattr(self._engine.config.model, "learned_position_embeddings", False)
+        )
 
     async def begin_rollout_session_async(self) -> None:
         await self._engine.begin_rollout_session_async()
@@ -567,6 +570,14 @@ def create_app(
             stop_token_ids=state.stop_token_ids,
             eos_token_id=state.eos_token_id,
         )
+        if (
+            getattr(state.engine, "learned_position_embeddings", False)
+            and len(prompt) + key.max_new_tokens > state.max_model_len
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail=f"prompt and completion exceed the model's {state.max_model_len}-token position table",
+            )
         pending = PendingRequest(
             request=request,
             prompt=prompt,
