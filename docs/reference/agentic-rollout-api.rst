@@ -20,3 +20,5 @@ and can execute tools or environment logic between model turns.
 
 See :doc:`/cli/training` for current flags and
 :doc:`/cookbook/tictactoe-agentic-rl` for the smallest runnable recipe.
+
+For environment-backed episodes, see :doc:`/cookbook/gymnasium-rollout`.
