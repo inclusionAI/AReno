@@ -43,6 +43,7 @@ def test_qwen3_moe_gathers_before_routing_and_scatters_complete_expert_output(mo
     )
     mlp = SimpleNamespace(
         gate=torch.zeros((2, 2)),
+        routing_layer_slot=0,
         top_k=1,
         norm_topk_prob=True,
         training=True,
@@ -80,6 +81,7 @@ def test_qwen35_moe_gathers_once_and_scatters_complete_output(monkeypatch):
 
     mlp = SimpleNamespace(
         gate=torch.zeros((2, 2)),
+        routing_layer_slot=0,
         top_k=1,
         norm_topk_prob=True,
         training=True,
@@ -144,6 +146,7 @@ def test_bailing_router_load_ignores_alignment_tokens(monkeypatch):
         monkeypatch.setattr(module, "_areno_linear_no_compile", lambda x, weight: x)
         gate = SimpleNamespace(
             weight=torch.zeros((2, 2)),
+            routing_layer_slot=0,
             num_experts=2,
             local_tokens_per_expert=torch.zeros(2),
             _forward_grouped_topk=lambda logits: (topk_idx, topk_weight),
