@@ -1,8 +1,8 @@
 # 用 AReno 训练模型玩 Bash Game
 
-Bash Game（巴什博弈）是一种取石子游戏。桌上有 `n` 颗石子，两人轮流取，每次可以取 `1` 到 `m` 颗，拿走最后一颗的人获胜。本例用一张 NVIDIA GPU 和 `Qwen/Qwen3-0.6B` 跑通 40 步 GSPO 训练，让模型判断当前局面该取几颗，或者是否该认输。
+Bash Game（巴什博弈）是一种取石子游戏。桌上有 `n` 颗石子，两人轮流取，每次可以取 `1` 到 `m` 颗，拿走最后一颗的人获胜。本例在 Apple Silicon Mac 上使用 MLX 和 `Qwen/Qwen3-0.6B` 跑 400 步 GSPO 训练，让模型判断当前局面该取几颗，或者是否该认输。
 
-在 Linux CUDA 环境中按 [AReno 安装说明](../README.md#installation) 安装。从仓库根目录运行下面的命令，可以先用 `areno check` 检查环境。
+按 [Apple Silicon 和 MLX 安装说明](../docs/getting-started/mlx.rst#requirements-and-installation) 安装 AReno。从仓库根目录运行下面的命令，可以先用 `areno check` 检查环境。
 
 ## 1. 生成训练数据
 
@@ -24,14 +24,13 @@ areno train \
   --dataset-loader-fn examples/agentic/bash_game/dataset_loader.py \
   --agent-fn examples/agentic/bash_game/run_agent.py \
   --reward-fn-path examples/agentic/bash_game/reward.py \
-  --algo gspo --world-size 1 --tp-size 1 \
-  --batch-size 1 --n-samples 4 --mini-bs 1 \
+  --algo gspo --q4 --lora-rank 8 \
+  --batch-size 8 --n-samples 8 --mini-bs 1 \
   --disable-thinking --max-new-tokens 128 \
-  --max-steps 40 --save-interval 40 --save-path bash-game-checkpoints \
-  --metrics-log-dir bash-game-metrics
+  --epochs 25 --max-steps 400 --metrics-log-dir bash-game-metrics
 ```
 
-每步对同一个局面采样 4 个回答，GSPO 根据组内奖励差异更新策略。学习率和优化器使用默认值。第 40 步的 checkpoint 保存在 `bash-game-checkpoints/step_000040`。
+每步处理 8 个局面，每个局面采样 8 个回答，共生成 64 条轨迹。`--mini-bs 1` 让训练一次处理一条轨迹。`--q4` 用 MLX 在线量化基础模型，训练时只更新 `--lora-rank 8` 指定的 LoRA 参数。128 个局面每轮跑 16 步，25 轮正好跑 400 步。这个命令只记录指标，关闭 checkpoint 保存。
 
 | 模型的回答 | 奖励 |
 | --- | ---: |
