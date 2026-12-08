@@ -1,0 +1,4 @@
+interface:
+  display_name: "Run and Report AReno GPU Training"
+  short_description: "Run remote AReno training and capture metrics"
+  default_prompt: "Use $areno-gpu-training-report to run this case on my GPU environment and save a Jupyter notebook with Dashboard screenshots."
