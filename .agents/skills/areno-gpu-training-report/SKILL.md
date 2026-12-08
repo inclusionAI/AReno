@@ -1,6 +1,6 @@
 ---
 name: areno-gpu-training-report
-description: Run an AReno experiment on a supplied GPU environment from a case description, dataset, and model. Use when asked to download data locally, upload it to the training host, run training, and deliver a Jupyter Notebook with AReno Dashboard metric screenshots.
+description: Run an AReno experiment on a supplied GPU environment from a case description, dataset, and model. Use CUDA QLoRA by default when training. Use when asked to download data locally, upload it to the training host, run training, and deliver a Jupyter Notebook with AReno Dashboard metric screenshots.
 ---
 
 # Run and Report AReno GPU Training
