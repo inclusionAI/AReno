@@ -1,0 +1,23 @@
+examples/multimodal/speech_command_markers/commands.py
+  s_27f1d69beb53d5::t_ac70703420fe0b 1-48
+examples/multimodal/speech_command_markers/dataset_loader.py
+  s_27f1d69beb53d5::t_5529edc46fb653 1-11
+examples/multimodal/speech_command_markers/prepare.py
+  s_27f1d69beb53d5::t_e7ad98898294a0 1-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "be68267dacde7410cc0693619296846c9324aef3",
+  "prompts": {},
+  "sessions": {
+    "s_27f1d69beb53d5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25476-64e2-7e11-bff8-3e93e3569a9f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}
