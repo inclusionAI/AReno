@@ -1,0 +1,29 @@
+areno/engine/worker.py
+  s_4c24b27a14d396::t_388b2f3c1d5e82 88
+areno/engine/runtime/decoder.py
+  s_4c24b27a14d396::t_388b2f3c1d5e82 37,42
+tests/test_decoder_memory_cuda.py
+  s_4c24b27a14d396::t_388b2f3c1d5e82 150-155,159
+tests/test_native_policy_logprobs_e2e.py
+  s_4c24b27a14d396::t_e61f205c6fd644 1,9,50-72,78-81,83-87,95,106
+tests/test_inference_scheduler_cpu.py
+  s_4c24b27a14d396::t_6f9012dbcee550 70-110
+tests/test_import_boundaries_cpu.py
+  s_4c24b27a14d396::t_5e53fcd8a74ec3 71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "7aacf7f3b1809134c80d3361fe1a10867e89650d",
+  "prompts": {},
+  "sessions": {
+    "s_4c24b27a14d396": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22a4b-34fc-7b91-b779-52a2efb8d12b",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

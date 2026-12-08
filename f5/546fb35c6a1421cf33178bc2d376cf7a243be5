@@ -1,0 +1,19 @@
+cookbook/bash-game.md
+  s_682bfeffcf0cea::t_1377fcc458f23f 3,5,27-28,30,33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "f5546fb35c6a1421cf33178bc2d376cf7a243be5",
+  "prompts": {},
+  "sessions": {
+    "s_682bfeffcf0cea": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24fa8-2f71-7ff0-bf3a-374728704862",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

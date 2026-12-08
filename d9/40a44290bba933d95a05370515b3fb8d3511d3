@@ -1,0 +1,19 @@
+cookbook/tictactoe.md
+  s_682bfeffcf0cea::t_7c71f985bdb211 1-64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "d940a44290bba933d95a05370515b3fb8d3511d3",
+  "prompts": {},
+  "sessions": {
+    "s_682bfeffcf0cea": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24fa8-2f71-7ff0-bf3a-374728704862",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}
