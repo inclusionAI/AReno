@@ -1,0 +1,19 @@
+.agents/skills/areno-gpu-training-report/SKILL.md
+  s_27f1d69beb53d5::t_480e9928e2b60d 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "80e70fe78bcd0247fe07b0e6602f1301bd1519c6",
+  "prompts": {},
+  "sessions": {
+    "s_27f1d69beb53d5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25476-64e2-7e11-bff8-3e93e3569a9f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}
