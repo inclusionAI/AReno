@@ -1,0 +1,30 @@
+README.md
+  s_f49eadf858a5d2::t_f3725ee25c8ef2 31-33
+  s_f49eadf858a5d2::t_8641f8e5fdbf01 64-65
+  s_f49eadf858a5d2::t_724b1aa008dd93 101,103
+  s_f49eadf858a5d2::t_ff31d8c7b13fd9 47
+  s_f49eadf858a5d2::t_02e1d236c1ed39 66-99
+  s_f49eadf858a5d2::t_fdbc92d47b12b2 100
+  s_f49eadf858a5d2::t_194b0b98c52418 62-63,102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "72f42c72d7a2c6651af7c54717da671578261227",
+  "prompts": {},
+  "humans": {
+    "h_8e00c54f303cea": {
+      "author": "Boris <coolhzb@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_f49eadf858a5d2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a210a2-3df5-7432-9355-5248e3288e0e",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Boris <coolhzb@gmail.com>"
+    }
+  }
+}

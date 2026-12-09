@@ -1,0 +1,22 @@
+pyproject.toml
+  s_f49eadf858a5d2::t_db2a180950d6fc 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "39c2ac4d239895ba3371b1f4500fb1ba59230f41",
+  "prompts": {},
+  "sessions": {
+    "s_f49eadf858a5d2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a210a2-3df5-7432-9355-5248e3288e0e",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Boris <coolhzb@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_db2a180950d6fc": 21
+  }
+}

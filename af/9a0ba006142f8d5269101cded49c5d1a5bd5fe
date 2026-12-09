@@ -1,0 +1,33 @@
+README.md
+  s_f49eadf858a5d2::t_724b1aa008dd93 101,103
+  s_f49eadf858a5d2::t_ff31d8c7b13fd9 47
+  s_f49eadf858a5d2::t_194b0b98c52418 62-63,102
+  s_f49eadf858a5d2::t_02e1d236c1ed39 66-99
+  s_f49eadf858a5d2::t_f3725ee25c8ef2 31-33
+  s_f49eadf858a5d2::t_8641f8e5fdbf01 64-65
+  s_f49eadf858a5d2::t_fdbc92d47b12b2 100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "af9a0ba006142f8d5269101cded49c5d1a5bd5fe",
+  "prompts": {},
+  "sessions": {
+    "s_f49eadf858a5d2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a210a2-3df5-7432-9355-5248e3288e0e",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Boris <coolhzb@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_02e1d236c1ed39": 14,
+    "t_194b0b98c52418": 8,
+    "t_724b1aa008dd93": 6,
+    "t_80b64ad93348a2": 5,
+    "t_cb17fd466d3d36": 9,
+    "t_ff31d8c7b13fd9": 6
+  }
+}
