@@ -1,0 +1,31 @@
+areno/api/algorithms.py
+  s_454ea8929395ff::t_63913dad43fdad 289-300,329-333
+areno/api/backend/cuda/backend.py
+  s_454ea8929395ff::t_3d48a5860dea34 109-111
+areno/api/jev/dtjev.py
+  s_454ea8929395ff::t_2bf432d50f3b68 1-102
+areno/api/jev/labels/trainer.py
+  s_454ea8929395ff::t_b239212edca871 52-67,83,111
+areno/cli/train.py
+  s_454ea8929395ff::t_95ecf92c7b62c0 90,263-266,1104,1166-1171,1820
+areno/engine/training.py
+  s_454ea8929395ff::t_ee1f20f7a0bc34 231-243
+tests/test_dtjev_cpu.py
+  s_454ea8929395ff::t_ff6638fb72a38a 1-43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4b4932b7b39909755731918b058da47a82824354",
+  "prompts": {},
+  "sessions": {
+    "s_454ea8929395ff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f0c-b551-7e60-beed-9a2e943879f5",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}
