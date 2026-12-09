@@ -1,5 +1,7 @@
 # Capture Dashboard metrics and build the notebook
 
+Use `assets/report-template.ipynb` to guide the reader from environment setup and task checks through data, reward, training, inference, and checkpoint reuse. See `assets/demo-report.ipynb` for a filled fictional example. Put copyable commands and a representative input and output beside the steps they explain.
+
 In the local experiment directory, keep `run.json`, `dataset-manifest.json`, `environment.json`, `train.log`, `metrics/scalars.json`, and `screenshots/` as available. The report helper reads `run.json` in this form.
 
 ```json
@@ -16,11 +18,26 @@ In the local experiment directory, keep `run.json`, `dataset-manifest.json`, `en
     "Checkpoint": "Verified path and load result or disabled"
   },
   "command": ["areno", "train", "--algo", "gspo"],
+  "guide": {
+    "summary": "Observed run status and the result that matters to the reader.",
+    "setup": "How to enter the verified environment and check its prerequisites.",
+    "checks": "What a valid output looks like and how obvious shortcuts are checked.",
+    "data": "How to stage the splits and recognize a valid sample.",
+    "reward": "How the scorer works and examples that earn or fail to earn a reward.",
+    "training": "Why the relevant settings were chosen and where to check progress.",
+    "training_check": "What a reader should see after launching training and when it finishes.",
+    "inference": "How to try the checkpoint, with an observed input and output.",
+    "results": "What the results show about the success criterion and any measured baseline.",
+    "reuse": "Which checkpoint to load and how to reload it."
+  },
+  "demo_url": "",
   "notes": ["Observed outcomes, recovery actions and any limits on interpretation."]
 }
 ```
 
-Use the repository's [scalar reader](../../areno-run-training/scripts/read_metrics.py) in the environment that has TensorBoard and the attempt's event files. Set `--last` at least as high as the number of steps observed and save its JSON output to `metrics/scalars.json`. Use `--metric` to retain the available target series or keep all series. Prefer `train/grad_norm`, `rollout/rewards_mean`, `train/rollout_logprobs_mean` or `rollout/logprobs_mean`, and `train/train_logprobs_mean`. Keep rollout and training logprobs distinct. A run may legitimately emit only a subset of the metrics.
+The `guide` fields accept Markdown. Write to the reader in the order they perform the steps. Explain why each action matters and give a concrete check before they move on. For a trained model, show the command or demo interaction, the actual input, and the observed response together. If a step failed, explain what stopped it and what the reader can reproduce from the available evidence.
+
+Use `.agents/skills/areno-run-training/scripts/read_metrics.py` in the environment that has TensorBoard and the attempt's event files. Set `--last` at least as high as the number of steps observed and save its JSON output to `metrics/scalars.json`. Use `--metric` to retain the available target series or keep all series. Prefer `train/grad_norm`, `rollout/rewards_mean`, `train/rollout_logprobs_mean` or `rollout/logprobs_mean`, and `train/train_logprobs_mean`. Keep rollout and training logprobs distinct. A run may legitimately emit only a subset of the metrics.
 
 Use a local Playwright environment and browser, or use the browser available to the agent. With Playwright, pass the verified Dashboard base address and job ID to the script. `--browser-channel chrome` can select an installed Chrome. Run from the AReno repository root.
 

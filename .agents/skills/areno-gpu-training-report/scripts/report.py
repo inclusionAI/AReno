@@ -19,6 +19,7 @@ METRICS = (
     ("train-logprobs", "Training logprobs", ("train/train_logprobs_mean",)),
 )
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+NOTEBOOK_TEMPLATE = Path(__file__).resolve().parents[1] / "assets" / "report-template.ipynb"
 
 
 def read_json(path: Path, *, optional: bool = False) -> dict:
@@ -92,29 +93,50 @@ def table_value(value: object) -> str:
 
 
 def build_notebook(run_dir: Path) -> dict:
+    template = read_json(NOTEBOOK_TEMPLATE)
+    sections = {cell["id"]: "".join(cell["source"]).splitlines() for cell in template["cells"]}
     run = read_json(run_dir / "run.json")
+    guide = run.get("guide", {})
     metrics_path = run_dir / "metrics" / "scalars.json"
     metrics = read_json(metrics_path, optional=True)
     series = metrics.get("series", {})
     screenshot_dir = run_dir / "screenshots"
     index = read_json(screenshot_dir / "index.json", optional=True)
-    cells = [markdown("experiment", f"# {run['case']}\n\n{run.get('description', '')}")]
+    title = sections["experiment"][0].replace("[Task to fine-tune a model for]", str(run["case"]))
+    overview = [title]
+    if run.get("description"):
+        overview.append(f"**What you’ll build**  \n{run['description']}")
+    if guide.get("summary"):
+        overview.append(f"**Result at a glance**  \n{guide['summary']}")
+    cells = [markdown("experiment", "\n\n".join(overview))]
+    for key in ("setup", "checks", "data", "reward"):
+        if guide.get(key):
+            cells.append(markdown(key, f"{sections[key][0]}\n\n{guide[key]}"))
 
-    details = ["## Training run", "", "| Field | Value |", "| --- | --- |"]
+    details = sections["training-run"][:4]
     details += [f"| {table_value(key)} | {table_value(value)} |" for key, value in run.get("facts", {}).items()]
+    if guide.get("training"):
+        details += ["", guide["training"]]
     if run.get("command"):
         details += ["", "### Training command", "", "    " + shlex.join(run["command"]).replace("\n", "\n    ")]
+    if guide.get("training_check"):
+        details += ["", guide["training_check"]]
     for artifact in ("dataset-manifest.json", "environment.json", "train.log", "metrics/scalars.json"):
         if (run_dir / artifact).is_file():
-            details += ["", f"[{artifact}]({artifact})"]
+            details += ["", f"`{artifact}`"]
     cells.append(markdown("training-run", "\n".join(details)))
 
-    scalars = [
-        "## Recorded scalars",
-        "",
-        "| Metric | TensorBoard tag | Finite points | First step and value | Last step and value | Range |",
-        "| --- | --- | ---: | --- | --- | --- |",
-    ]
+    if guide.get("inference") or run.get("demo_url"):
+        inference = [sections["try-model"][0]]
+        if guide.get("inference"):
+            inference.append(guide["inference"])
+        if run.get("demo_url"):
+            inference.append(f"Open `{run['demo_url']}` to try the model.")
+        cells.append(markdown("try-model", "\n\n".join(inference)))
+
+    scalars = sections["recorded-scalars"][:4]
+    if guide.get("results"):
+        scalars[2:2] = [guide["results"], "", "### Training trace", ""]
     for _, label, tags in METRICS:
         tag = next((candidate for candidate in tags if series.get(candidate)), None)
         if tag is None:
@@ -136,12 +158,11 @@ def build_notebook(run_dir: Path) -> dict:
         scalars += ["", f"Scalar reader reported {metrics['error']}"]
     cells.append(markdown("recorded-scalars", "\n".join(scalars)))
 
-    dashboard_notes = ["## AReno Dashboard screenshots"]
+    dashboard_notes = [sections["dashboard"][0]]
     if index.get("job_id"):
         dashboard_notes += ["", f"Dashboard job `{index['job_id']}`."]
-    if index.get("error"):
-        dashboard_notes += ["", index["error"]]
     cells.append(markdown("dashboard", "\n".join(dashboard_notes)))
+    missing_charts: dict[str, list[str]] = {}
     for key, label, tags in METRICS:
         capture = index.get("charts", {}).get(key, {})
         filename = f"{key}.png"
@@ -157,24 +178,26 @@ def build_notebook(run_dir: Path) -> dict:
             cells.append(
                 markdown(
                     key,
-                    f"### {label}\n\n![{tag}](attachment:{filename})\n\n[Original PNG](screenshots/{filename})",
+                    f"#### {label}\n\n![{tag}](attachment:{filename})\n\nOriginal PNG `screenshots/{filename}`",
                     attachments={filename: {"image/png": encoded}},
                 )
             )
         else:
             reason = capture.get("reason") or index.get("error") or "A verified Dashboard chart is unavailable."
-            cells.append(markdown(key, f"### {label}\n\n{reason}"))
-    if run.get("notes"):
-        cells.append(markdown("notes", "## Observations\n\n" + "\n".join(f"- {note}" for note in run["notes"])))
-    return {
-        "cells": cells,
-        "metadata": {
-            "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
-            "language_info": {"name": "python"},
-        },
-        "nbformat": 4,
-        "nbformat_minor": 5,
-    }
+            missing_charts.setdefault(reason, []).append(label)
+    if missing_charts:
+        missing = ["#### Unavailable charts", ""]
+        missing.extend(f"- **{', '.join(labels)}** · {reason}" for reason, labels in missing_charts.items())
+        cells.append(markdown("missing-charts", "\n".join(missing)))
+    reuse = guide.get("reuse")
+    if reuse or run.get("notes"):
+        handoff = [sections["notes"][0] if reuse else "## Observations"]
+        if reuse:
+            handoff.append(reuse)
+        if run.get("notes"):
+            handoff.append("\n".join(f"- {note}" for note in run["notes"]))
+        cells.append(markdown("notes", "\n\n".join(handoff)))
+    return {**template, "cells": cells}
 
 
 def main() -> None:
