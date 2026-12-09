@@ -106,7 +106,9 @@ class CudaBackend(Backend):
     @classmethod
     def capabilities(cls) -> BackendCapabilities:
         return BackendCapabilities(
-            algorithms=frozenset({"sft", "dpo", "gspo", "grpo", "ppo", "jev", "label_jev", "sgl-jev-dense", "opd"}),
+            algorithms=frozenset(
+                {"sft", "dpo", "gspo", "grpo", "ppo", "jev", "label_jev", "sgl-jev-dense", "dtjev", "opd"}
+            ),
             model_roles=frozenset({"actor", "ref", "reward", "critic", "teacher"}),
             multimodal=True,
             distributed=True,

@@ -49,6 +49,22 @@ class LabelJevTrainer:
         if config.data_start_index > len(self.questions):
             raise ValueError("data_start_index exceeds the question count")
 
+    def _encode_question(self, question, tokenizer):
+        state, prompt, target = question
+        return training_row(
+            encode_question(state, prompt, tokenizer, target=target, max_seq_len=self.config.max_seq_len),
+            temperature=self.config.label_temperature,
+        )
+
+    def _save_protocol(self, path, tokenizer):
+        save_protocol(
+            path,
+            tokenizer,
+            temperature=self.config.label_temperature,
+            max_seq_len=self.config.max_seq_len,
+            bi_attn=self.config.bi_attn,
+        )
+
     def fit(self):
         config = self.config
         destination = Path(config.save_path)
@@ -64,13 +80,7 @@ class LabelJevTrainer:
 
             def save(path):
                 self.instance.save_checkpoint(str(path))
-                save_protocol(
-                    path,
-                    tokenizer,
-                    temperature=config.label_temperature,
-                    max_seq_len=config.max_seq_len,
-                    bi_attn=config.bi_attn,
-                )
+                self._save_protocol(path, tokenizer)
                 (Path(path) / "label_jev_cursor.json").write_text(
                     json.dumps(
                         {
@@ -98,15 +108,7 @@ class LabelJevTrainer:
                             if isinstance(question, TrainSequence):
                                 rows.append(question)
                             else:
-                                state, prompt, target = question
-                                rows.append(
-                                    training_row(
-                                        encode_question(
-                                            state, prompt, tokenizer, target=target, max_seq_len=config.max_seq_len
-                                        ),
-                                        temperature=config.label_temperature,
-                                    )
-                                )
+                                rows.append(self._encode_question(question, tokenizer))
                         for row in rows:
                             if isinstance(row.features, dict) and "label_jev" in row.features:
                                 row.features["label_jev"]["bi_attn"] = config.bi_attn

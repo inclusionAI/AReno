@@ -286,6 +286,18 @@ def _load_label_jev_trainer() -> type:
     return LabelJevTrainer
 
 
+def _load_dtjev_trainer():
+    from areno.api.jev.dtjev import DtJevTrainer
+
+    return DtJevTrainer
+
+
+def dtjev_loss_fn(pack, scores):
+    from areno.api.jev.dtjev import choice_loss
+
+    return choice_loss(pack, scores)
+
+
 def _load_dense_label_jev_trainer():
     from areno.api.jev.labels.dense import DenseLabelJevTrainer
 
@@ -314,6 +326,11 @@ def _load_opd_trainer() -> type:
 
 
 def _register_builtin_algorithms() -> None:
+    register_algorithm(
+        AlgorithmSpec(
+            name="dtjev", trainer_cls=_load_dtjev_trainer, default_loss_fn=dtjev_loss_fn, requires_rollout=False
+        )
+    )
     register_algorithm(
         AlgorithmSpec(
             name="sgl-jev-dense",

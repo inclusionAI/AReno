@@ -87,6 +87,7 @@ TRAIN_OPTION_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "algo",
             "sgl_jev",
+            "dtjev",
             "dense_reward_weight",
             "bi_attn",
             "backend",
@@ -259,6 +260,10 @@ def _trainer_config_from_options(**options) -> TrainerConfig:
     """Build a typed trainer config from Click option values."""
 
     args = SimpleNamespace(**options)
+    if getattr(args, "dtjev", False):
+        if args.algo not in {"gspo", "dtjev"} or getattr(args, "sgl_jev", False):
+            raise click.UsageError("--dtjev cannot be combined with another training algorithm")
+        args.algo = "dtjev"
     if getattr(args, "sgl_jev", False):
         if args.algo not in {"gspo", "jev", "label_jev"}:
             raise click.UsageError("--sgl-jev cannot be combined with another training algorithm")
@@ -1096,7 +1101,7 @@ def _trainer_config_from_args(args) -> TrainerConfig:
             reference_mode=args.reference_mode,
             **runtime_options,
         )
-    if algorithm.name in {"sft", "jev", "label_jev", "sgl-jev-dense"}:
+    if algorithm.name in {"sft", "jev", "label_jev", "sgl-jev-dense", "dtjev"}:
         config = TrainerConfig(
             algo=algorithm.name,
             ckpt=args.ckpt,
@@ -1158,6 +1163,12 @@ def _trainer_config_from_args(args) -> TrainerConfig:
             reference_mode=args.reference_mode,
             **runtime_options,
         )
+        if algorithm.name == "dtjev":
+            from areno.api.jev.labels.config import LabelJevTrainerConfig
+
+            return LabelJevTrainerConfig(
+                **{field.name: getattr(config, field.name) for field in fields(config)}, bi_attn=False
+            )
         if algorithm.name in {"label_jev", "sgl-jev-dense"}:
             from areno.api.jev.labels.config import DenseLabelJevTrainerConfig, LabelJevTrainerConfig
 
@@ -1806,6 +1817,7 @@ def _dataset_builder_for_suffix(suffix: str) -> str:
     default=None,
     help="Use bidirectional full attention for LM-label JEV prompts; reload saved mode by default.",
 )
+@click.option("--dtjev", is_flag=True, help="Train LingDT choice routing with its pretrained pointer head on CUDA.")
 @click.option(
     "--sgl-jev",
     is_flag=True,

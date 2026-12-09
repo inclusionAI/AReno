@@ -228,14 +228,19 @@ class TrainingManager:
 
                 hidden = gather_packed_hidden(out.hidden_states, train_meta)
                 hidden = hidden.reshape(-1, hidden.shape[-1])
-                count = len(data_pack["_label_questions"])
-                positions = data_pack["train_cu_seqlens"][1 : count + 1].long() - 1
-                logprobs = answer_logits(
-                    hidden,
-                    positions,
-                    train_model.lm_head,
-                    logit_softcap=getattr(train_model, "final_logit_softcapping", None),
-                )
+                if "option_positions" in data_pack["_label_questions"][0]:
+                    from areno.api.jev.dtjev import packed_pointer_scores
+
+                    logprobs = packed_pointer_scores(hidden, data_pack, worker.config.model_path)
+                else:
+                    count = len(data_pack["_label_questions"])
+                    positions = data_pack["train_cu_seqlens"][1 : count + 1].long() - 1
+                    logprobs = answer_logits(
+                        hidden,
+                        positions,
+                        train_model.lm_head,
+                        logit_softcap=getattr(train_model, "final_logit_softcapping", None),
+                    )
             elif defer_lm_head:
                 logprobs = packed_next_token_logprobs_from_hidden(
                     out.hidden_states,
