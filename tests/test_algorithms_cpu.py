@@ -24,7 +24,7 @@ class AlgorithmRegistryTest(unittest.TestCase):
 
         self.assertEqual(
             set(algorithms),
-            {"dpo", "grpo", "gspo", "ppo", "sft", "jev", "label_jev", "sgl-jev-dense", "opd"},
+            {"dpo", "grpo", "gspo", "ppo", "sft", "jev", "label_jev", "sgl-jev-dense", "opd", "dtjev"},
         )
         self.assertFalse(algorithms["sft"].requires_rollout)
         self.assertTrue(algorithms["gspo"].requires_rollout)
