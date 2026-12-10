@@ -12,7 +12,7 @@ critic warmup window.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from areno.adapters.config import LoraConfig
@@ -376,22 +376,12 @@ class RolloutTrainerConfig(TrainerConfig):
 
     def mlx_config(self):
         """Build MLX config with rollout concurrency from this trainer."""
-
-        from areno.api.config import MlxConfig
-
         max_running = self.resolved_max_running_prompts()
-        return MlxConfig(
-            base_model_name_or_path=self.base_model_name_or_path,
-            optimizer=self.optimizer_config(),
+        return replace(
+            TrainerConfig.mlx_config(self),
             max_running_prompts=max_running,
             completion_batch_size=max_running,
             prefill_batch_size=min(max_running, 8),
-            keep_rollout_state=self.keep_rollout_state,
-            compile_train_step=self.mlx_compile_train_step,
-            seed=self.seed,
-            gradient_checkpointing=self.activation_checkpointing,
-            lora=self.lora,
-            reference_mode=self.reference_mode,
         )
 
 

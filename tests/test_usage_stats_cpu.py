@@ -3,6 +3,9 @@ import queue
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import numpy as np
+from safetensors.numpy import save_file
+
 from areno import usage_stats
 
 
@@ -22,6 +25,15 @@ def test_model_stats_keep_known_model_and_family_without_checkpoint_path(tmp_pat
 def test_disabled_usage_stats_does_not_start_a_reporter(monkeypatch):
     monkeypatch.setenv("ARENO_USAGE_STATS", "0")
     assert usage_stats.start_usage_stats("serve", "cuda", 8, 2) is None
+
+
+def test_usage_stats_reads_parameter_shape_and_model_weight_bytes_cpu(tmp_path):
+    weights = tmp_path / "model.safetensors"
+    save_file({"model.weight": np.zeros((3, 4), dtype=np.float32)}, weights)
+    assert usage_stats._model_metadata(str(tmp_path), None) == {
+        "model_parameters": 12,
+        "model_weight_bytes": weights.stat().st_size,
+    }
 
 
 def test_usage_stats_reports_lifecycle_and_counters(monkeypatch):
@@ -45,7 +57,15 @@ def test_usage_stats_reports_lifecycle_and_counters(monkeypatch):
         listener = threading.Thread(target=server.serve_forever, daemon=True)
         listener.start()
         monkeypatch.setattr(usage_stats, "_DEFAULT_URL", f"http://127.0.0.1:{server.server_port}/v1/usage-stats")
-        reporter = usage_stats.start_usage_stats("train", "CUDA", 8, 2, algorithm="private algorithm")
+        reporter = usage_stats.start_usage_stats(
+            "train",
+            "CUDA",
+            8,
+            2,
+            algorithm="private algorithm",
+            quantization_bits=4,
+            training_config={"batch_size": 2, "learning_rate": 1e-5},
+        )
         assert reporter is not None
         try:
             path, start = received.get(timeout=2)
@@ -53,6 +73,8 @@ def test_usage_stats_reports_lifecycle_and_counters(monkeypatch):
             assert start["lifecycle"] == "start" and start["seq_number"] == 0
             assert start["backend"] == "cuda" and start["total_num_gpus"] == 8 and start["dp_size"] == 4
             assert start["algorithm"] == "custom"
+            assert start["quantization_bits"] == 4
+            assert start["training_config"] == {"batch_size": 2, "learning_rate": 1e-5}
             reporter.record_training_step()
             reporter.record_rollout_batch()
 

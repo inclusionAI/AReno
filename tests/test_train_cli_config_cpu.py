@@ -43,6 +43,16 @@ def test_qlora_cli_enables_default_rank_without_explicit_lora():
     assert cfg.mlx_config().lora.qlora
 
 
+def test_mlx_gspo_q4_reaches_backend_config_cpu():
+    cfg = _trainer_config_from_options(
+        **_options(algo="gspo", backend="mlx", world_size=1, tp_size=1, q4=True, max_running_prompts=3)
+    )
+    backend = cfg.mlx_config()
+    assert backend.quantization_bits == 4
+    assert backend.quantization_group_size == 64
+    assert backend.max_running_prompts == backend.completion_batch_size == backend.prefill_batch_size == 3
+
+
 def test_train_config_requires_dataset_path():
     with pytest.raises(UsageError, match="--dataset-path is required"):
         _trainer_config_from_options(**_options(dataset_path=None, algo="sft"))

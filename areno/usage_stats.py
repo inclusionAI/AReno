@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import platform
 import re
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -76,6 +78,8 @@ def start_usage_stats(
     extra_accelerators: int = 0,
     model_path: str | None = None,
     model_ref: str | None = None,
+    quantization_bits: int | None = None,
+    training_config: dict[str, int | float] | None = None,
 ) -> UsageStats | None:
     """Start one reporter after initialization, without waiting for the network."""
     if os.getenv("ARENO_USAGE_STATS", "1") != "1":
@@ -95,6 +99,8 @@ def start_usage_stats(
             extra_accelerators,
             model_path,
             model_ref,
+            quantization_bits,
+            training_config,
         )
         reporter.thread.start()
         return reporter
@@ -119,6 +125,8 @@ class UsageStats:
         extra_accelerators: int,
         model_path: str | None,
         model_ref: str | None,
+        quantization_bits: int | None,
+        training_config: dict[str, int | float] | None,
     ) -> None:
         self._url = url
         self._stop = threading.Event()
@@ -152,6 +160,10 @@ class UsageStats:
             self._static["attn_backend"] = attn_backend
         if rollout_tp_size is not None:
             self._static["rollout_tp_size"] = rollout_tp_size
+        if quantization_bits is not None:
+            self._static["quantization_bits"] = quantization_bits
+        if training_config:
+            self._static["training_config"] = dict(training_config)
         self.thread = threading.Thread(target=self._run, name="areno-usage-stats", daemon=True)
 
     def record_training_step(self) -> None:
@@ -177,7 +189,10 @@ class UsageStats:
     def _run(self) -> None:
         try:
             self._static.update(_system_metadata(self._backend))
-            self._static.update(_model_metadata(self._model_path, self._model_ref))
+            model = _model_metadata(self._model_path, self._model_ref)
+            if "quantization_bits" in self._static:
+                model.pop("quantization_bits", None)
+            self._static.update(model)
             opener = build_opener(_NoRedirect())
             phase = "start"
             seq = success = failed = 0
@@ -273,6 +288,7 @@ def _model_metadata(model_path: str | None, model_ref: str | None) -> dict:
                     config = saved
         except (OSError, ValueError):
             pass
+        result.update(_checkpoint_size(path, config))
     family = config.get("model_type")
     if isinstance(family, str) and family in _MODEL_FAMILIES:
         result["model_family"] = family
@@ -281,6 +297,30 @@ def _model_metadata(model_path: str | None, model_ref: str | None) -> dict:
             result["model"] = candidate
             break
     return result
+
+
+def _checkpoint_size(path: Path, config: dict) -> dict:
+    """Read sizes and tensor shapes without loading or copying model weights."""
+    from safetensors import SafetensorError, safe_open
+
+    quantization = config.get("quantization") or config.get("quantization_config")
+    info = {}
+    if isinstance(quantization, dict) and quantization.get("bits") in (2, 3, 4, 5, 6, 8):
+        info["quantization_bits"] = quantization["bits"]
+    files = sorted(path.glob("*.safetensors"))
+    if not files:
+        return info
+    try:
+        info["model_weight_bytes"] = sum(file.stat().st_size for file in files)
+        if not quantization:
+            parameters = 0
+            for file in files:
+                with safe_open(file, framework="np") as weights:
+                    parameters += sum(math.prod(weights.get_slice(key).get_shape()) for key in weights.keys())
+            info["model_parameters"] = parameters
+    except (OSError, SafetensorError):
+        pass
+    return info
 
 
 def _system_metadata(backend: str) -> dict:
@@ -316,11 +356,40 @@ def _system_metadata(backend: str) -> dict:
         info["total_memory_gb"] = round(memory / 1024**3, 2)
 
     hardware = {cpu}
+    gpu_specs = []
     if backend == "cuda":
-        # Query model names only. No device IDs or CUDA initialization in the driver process.
-        names = _command("nvidia-smi", "--query-gpu=name", "--format=csv,noheader")
-        hardware.update(name.strip() for name in names.splitlines() if name.strip().startswith(("NVIDIA", "Tesla")))
-    info["hardware_usages"] = sorted(
-        {re.sub(r"[^\w .()+,@-]", "", name, flags=re.ASCII).strip()[:96] for name in hardware if name} - {""}
-    )[:16]
+        # Query model and capacity only, without device IDs or CUDA initialization.
+        rows = _command("nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits")
+        for row in rows.splitlines():
+            name, _, memory_mib = row.rpartition(",")
+            label = _hardware_label(name.strip())
+            if label.startswith(("NVIDIA", "Tesla")) and memory_mib.strip().isdigit():
+                spec = {"name": label, "memory_mib": int(memory_mib)}
+                if spec not in gpu_specs:
+                    gpu_specs.append(spec)
+                hardware.add(label)
+    elif backend == "mlx" and (mlx := sys.modules.get("mlx.core")) is not None:
+        device = mlx.device_info()
+        label = _hardware_label(str(device.get("device_name", "")))
+        capacity = device.get("memory_size", 0)
+        if label and isinstance(capacity, int):
+            spec = {"name": label, "memory_mib": capacity // 1024**2, "unified_memory": True}
+            try:
+                displays = json.loads(_command("system_profiler", "SPDisplaysDataType", "-json"))
+            except ValueError:
+                displays = {}
+            for gpu in displays.get("SPDisplaysDataType", []):
+                cores = str(gpu.get("sppci_cores", ""))
+                if _hardware_label(gpu.get("sppci_model", "")) == label and re.fullmatch(r"[1-9]\d{0,3}", cores):
+                    spec["cores"] = int(cores)
+                    break
+            gpu_specs.append(spec)
+            hardware.add(label)
+    if gpu_specs:
+        info["gpu_specs"] = gpu_specs[:16]
+    info["hardware_usages"] = sorted({_hardware_label(name) for name in hardware if name} - {""})[:16]
     return info
+
+
+def _hardware_label(name: str) -> str:
+    return re.sub(r"[^\w .()+,@-]", "", name, flags=re.ASCII).strip()[:96]

@@ -1403,6 +1403,21 @@ def run(trainer_config: TrainerConfig):
     )
     api_trainer._usage_stats_mode = "train"
     api_trainer._usage_stats_algorithm = trainer_config.algo
+    rollout_limit = getattr(trainer_config, "resolved_max_running_prompts", None)
+    usage_fields = {
+        "batch_size": trainer_config.batch_size,
+        "mini_batch_size": trainer_config.mini_bs,
+        "samples_per_prompt": getattr(trainer_config, "n_samples", None),
+        "max_running_prompts": rollout_limit() if rollout_limit is not None else None,
+        "max_prompt_tokens": getattr(trainer_config, "max_prompt_tokens", None),
+        "max_new_tokens": getattr(trainer_config, "max_new_tokens", None),
+        "max_context_len": getattr(trainer_config, "max_context_len", None),
+        "max_steps": trainer_config.max_steps,
+        "learning_rate": trainer_config.optimizer_lr,
+        "lora_rank": getattr(trainer_config.lora, "rank", None),
+        "lora_alpha": getattr(trainer_config.lora, "alpha", None),
+    }
+    api_trainer._usage_stats_training_config = {key: value for key, value in usage_fields.items() if value is not None}
     algorithm_loader = getattr(
         _algorithm_for_cli(trainer_config.algo).resolve_trainer_cls(), "load_training_dataset", None
     )

@@ -84,6 +84,7 @@ class Trainer:
             "inference" if getattr(self._custom_config, "inference_only", False) else "trainer"
         )
         self._usage_stats_algorithm: str | None = None
+        self._usage_stats_training_config: dict[str, int | float] | None = None
 
     def init(self) -> None:
         """Load tokenizer, create backend context, and initialize workers."""
@@ -132,6 +133,8 @@ class Trainer:
                 extra_accelerators=len(getattr(config, "rollout_devices", None) or ()),
                 model_path=real_path,
                 model_ref=getattr(config, "base_model_name_or_path", None),
+                quantization_bits=getattr(config, "quantization_bits", None),
+                training_config=self._usage_stats_training_config,
             )
 
     def get_tokenizer(self) -> Any:
