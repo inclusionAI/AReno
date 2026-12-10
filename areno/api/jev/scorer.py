@@ -125,6 +125,7 @@ class DecisionScorer:
         else:
             raise ValueError("JEV requires backend=mlx or cuda")
         self.trainer = Trainer(world_size, model_path, backend_type=backend_type, custom_config=runtime)
+        self.trainer._usage_stats_algorithm = "jev"
         try:
             self.trainer.init()
         except BaseException:
@@ -166,6 +167,8 @@ class DecisionScorer:
             answers[qid] = answer_from_logits(question, logits[offset:end], self.temperature)
             offset = end
         self.calls += 1
+        if reporter := getattr(self.trainer, "_usage_stats", None):
+            reporter.record_serving_request()
         return answers, tokens
 
     def decide(self, state: Any, questions: dict[str, dict[str, Any]]) -> tuple[dict[str, Any], int]:

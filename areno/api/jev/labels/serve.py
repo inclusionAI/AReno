@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from areno.api.jev.labels.protocol import encode_question
+from areno.usage_stats import start_usage_stats
 
 
 class SystemOneRequest(BaseModel):
@@ -76,6 +77,7 @@ class LabelDecisionScorer:
         from areno.api.tokenizer import load_tokenizer
 
         self.engine = self.trainer = None
+        self._usage_stats = None
         self.tokenizer = load_tokenizer(model_path)
         metadata_root = Path(lora.adapter_path) if lora is not None and lora.adapter_path else Path(model_path)
         metadata_path = metadata_root / "label_jev_config.json"
@@ -104,6 +106,8 @@ class LabelDecisionScorer:
                 quantization_group_size=quantization_group_size,
             )
             self.trainer = Trainer(1, model_path, backend_type=backend_type, custom_config=config)
+            self.trainer._usage_stats_mode = "serve"
+            self.trainer._usage_stats_algorithm = "label_jev"
             self.trainer.init()
             self.model = self.trainer._backend.model
             self.model.eval()
@@ -118,6 +122,16 @@ class LabelDecisionScorer:
                 role="rollout",
                 lora_config=lora,
                 runtime_config=RuntimeConfig(attn_backend=attn_backend, eager_decode=eager_decode, compile_model=False),
+            )
+            self._usage_stats = start_usage_stats(
+                "serve",
+                backend_type.value,
+                1,
+                1,
+                algorithm="label_jev",
+                features=("lora",) if lora is not None else (),
+                attn_backend=attn_backend,
+                model_path=model_path,
             )
         else:
             raise ValueError("label JEV serving requires CUDA or MLX")
@@ -176,11 +190,19 @@ class LabelDecisionScorer:
                 answer.update(prompt_token_ids=encoded["prompt_token_ids"], label_token_ids=encoded["label_token_ids"])
             answers[qid] = answer
             tokens += len(encoded["prompt_token_ids"])
+        trainer = getattr(self, "trainer", None)
+        reporter = getattr(self, "_usage_stats", None) if trainer is None else trainer._usage_stats
+        if reporter is not None:
+            reporter.record_serving_request()
         return answers, tokens
 
     def close(self):
         if self.engine is not None:
-            self.engine.close()
+            try:
+                self.engine.close()
+            finally:
+                if self._usage_stats is not None:
+                    self._usage_stats.close()
         if self.trainer is not None:
             self.trainer.close()
 
