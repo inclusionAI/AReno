@@ -1401,6 +1401,8 @@ def run(trainer_config: TrainerConfig):
         custom_config=trainer_config.backend_config(),
         score_micro_bs=trainer_config.score_micro_bs,
     )
+    api_trainer._usage_stats_mode = "train"
+    api_trainer._usage_stats_algorithm = trainer_config.algo
     algorithm_loader = getattr(
         _algorithm_for_cli(trainer_config.algo).resolve_trainer_cls(), "load_training_dataset", None
     )

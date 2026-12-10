@@ -33,6 +33,7 @@ from areno.api.tokenizer import (
     load_tokenizer,
     normalize_token_ids,
 )
+from areno.usage_stats import UsageStats, start_usage_stats
 
 
 class Trainer:
@@ -78,6 +79,11 @@ class Trainer:
         self._step_wall_start: float | None = None
         self._rollout_session_depth = 0
         self._rollout_wall_start: float | None = None
+        self._usage_stats: UsageStats | None = None
+        self._usage_stats_mode: str | None = (
+            "inference" if getattr(self._custom_config, "inference_only", False) else "trainer"
+        )
+        self._usage_stats_algorithm: str | None = None
 
     def init(self) -> None:
         """Load tokenizer, create backend context, and initialize workers."""
@@ -103,6 +109,30 @@ class Trainer:
         if components.processor is not None:
             self._processor = components.processor
         self._initialized = True
+        if self._usage_stats is None and self._usage_stats_mode is not None:
+            config = self._custom_config
+            runtime = getattr(config, "runtime", {})
+            features = []
+            if getattr(config, "lora", None) or getattr(config, "adapter_path", None):
+                features.append("lora")
+            if getattr(config, "quantization_bits", None) or getattr(getattr(config, "lora", None), "qlora", False):
+                features.append("quantization")
+            if getattr(config, "rollout_devices", None) is not None:
+                features.append("separate_rollout")
+            self._usage_stats = start_usage_stats(
+                self._usage_stats_mode,
+                self._backend_type.value,
+                self._world_size,
+                getattr(config, "tp_size", 1),
+                algorithm=self._usage_stats_algorithm,
+                features=tuple(features),
+                dp_size=getattr(config, "dp_size", None),
+                attn_backend=runtime.get("attn_backend"),
+                rollout_tp_size=getattr(config, "rollout_tp_size", None),
+                extra_accelerators=len(getattr(config, "rollout_devices", None) or ()),
+                model_path=real_path,
+                model_ref=getattr(config, "base_model_name_or_path", None),
+            )
 
     def get_tokenizer(self) -> Any:
         """Return the initialized tokenizer for prompt and completion handling."""
@@ -363,13 +393,16 @@ class Trainer:
         if self._rollout_session_depth <= 0:
             raise RuntimeError("rollout_token_batch must be called inside `async with trainer.rollout_session(...)`")
         self._begin_step()
-        return self._backend.rollout_batch(
+        result = self._backend.rollout_batch(
             self._ctx,
             _normalize_prompt_token_batch(prompt_tokens),
             n_samples,
             sampling_params,
             prompt_features=prompt_features,
         )
+        if self._usage_stats is not None:
+            self._usage_stats.record_rollout_batch()
+        return result
 
     async def rollout_token_batch_async(
         self,
@@ -386,13 +419,16 @@ class Trainer:
             )
         self._begin_step()
         rollout_async = getattr(self._backend, "rollout_batch_async")
-        return await rollout_async(
+        result = await rollout_async(
             self._ctx,
             _normalize_prompt_token_batch(prompt_tokens),
             n_samples,
             sampling_params,
             prompt_features=prompt_features,
         )
+        if self._usage_stats is not None:
+            self._usage_stats.record_rollout_batch()
+        return result
 
     def rollout_session(
         self,
@@ -431,6 +467,8 @@ class Trainer:
         self._begin_step()
         start = time.perf_counter()
         result = self._backend.train(self._ctx, batch_data, loss_fn, mini_bs, gradient_accumulation_steps)
+        if self._usage_stats is not None:
+            self._usage_stats.record_training_step()
         self._metric_timings["train"] = time.perf_counter() - start
         if isinstance(result, dict):
             if "rollout" in self._metric_timings:
@@ -580,6 +618,9 @@ class Trainer:
         finally:
             self._backend = None
             self._initialized = False
+            if self._usage_stats is not None:
+                self._usage_stats.close()
+                self._usage_stats = None
             if self._metrics is not None:
                 self._metrics.close()
 

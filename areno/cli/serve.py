@@ -36,6 +36,7 @@ from areno.api.tokenizer import (
 from areno.api.tool_call_parser import ToolCallParser, get_tool_call_parser, infer_tool_call_parser_name
 from areno.cli.model_refs import resolve_model_ref
 from areno.engine.data.tokenizer import load_processor, load_tokenizer
+from areno.usage_stats import start_usage_stats
 
 # Kept as an injectable compatibility seam for CPU tests and embedders. The
 # CUDA runtime imports the real class lazily; MLX installations never import it.
@@ -281,6 +282,7 @@ class _MlxServeRuntime:
             lora=lora,
         )
         self._trainer = Trainer(1, model_path, backend_type=MLX, custom_config=config)
+        self._trainer._usage_stats_mode = None  # The HTTP app owns the reporting session.
         self._trainer.init()
         self.tokenizer = self._trainer.get_tokenizer()
         self.processor = self._trainer.get_processor()
@@ -498,6 +500,7 @@ def create_app(
     app = FastAPI(title="areno OpenAI-compatible server")
     app.state.areno_serve = state
     app.state.decode_progress_interval_s = float(decode_progress_interval_s)
+    app.state.usage_stats = None
 
     @app.on_event("startup")
     async def startup() -> None:
@@ -508,6 +511,25 @@ def create_app(
             state.engine.close()
             raise
         state.rollout_session_started = True
+        features = tuple(
+            name
+            for name, active in (
+                ("lora", lora is not None),
+                ("speculative_decode", speculative_draft_tokens > 0),
+                ("quantization", mlx_quantize_bits is not None or getattr(lora, "qlora", False)),
+            )
+            if active
+        )
+        app.state.usage_stats = start_usage_stats(
+            "serve",
+            backend_type.value,
+            world_size,
+            tp_size,
+            features=features,
+            attn_backend=attn_backend,
+            model_path=model_path,
+            model_ref=base_model_name_or_path,
+        )
 
     @app.on_event("shutdown")
     async def shutdown() -> None:
@@ -519,7 +541,11 @@ def create_app(
             if state.rollout_session_started:
                 await state.engine.end_rollout_session_async()
         finally:
-            state.engine.close()
+            try:
+                state.engine.close()
+            finally:
+                if app.state.usage_stats is not None:
+                    await asyncio.to_thread(app.state.usage_stats.close)
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -579,7 +605,10 @@ def create_app(
         task = asyncio.create_task(_run_request_task(app, pending))
         state.active_tasks.add(task)
         task.add_done_callback(state.active_tasks.discard)
-        return await _await_pending_response(state, raw_request, pending)
+        response = await _await_pending_response(state, raw_request, pending)
+        if app.state.usage_stats is not None:
+            app.state.usage_stats.record_serving_request()
+        return response
 
     return app
 
