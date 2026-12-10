@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 _DEFAULT_URL = "https://stats.areno.com.cn/v1/usage-stats"
-_INTERVAL_S = 3600
+_INTERVAL_S = 20 * 60
 _TIMEOUT_S = 3
 _BUILTIN_ALGORITHMS = frozenset({"sft", "dpo", "gspo", "grpo", "ppo", "opd", "jev", "label_jev", "sgl-jev-dense"})
 _MODEL_FAMILIES = frozenset(
