@@ -32,7 +32,17 @@ class CausalSelfAttention(nn.Module):
     reduces across ranks to reassemble the full hidden state.
     """
 
-    def __init__(self, config: ModelConfig, layer_idx: int, *, rotary_embedding: nn.Module | None = None):
+    def __init__(
+        self,
+        config: ModelConfig,
+        layer_idx: int,
+        *,
+        rotary_embedding: nn.Module | None = None,
+        use_rotary: bool = True,
+        output_bias: bool = False,
+        softmax_scale: float | None = None,
+        fixed_native_tiles: bool = False,
+    ):
         super().__init__()
         ctx = get_tp_context()
         self.layer_idx = layer_idx
@@ -41,6 +51,8 @@ class CausalSelfAttention(nn.Module):
         self.num_heads = config.num_attention_heads
         self.num_kv_heads = config.num_key_value_heads
         self.attn_backend = config.attn_backend
+        self.softmax_scale = softmax_scale
+        self.fixed_native_tiles = fixed_native_tiles
         # Local query head count after column-parallel sharding.
         self.local_heads = self.num_heads // ctx.world_size
         # Fused QKV column-parallel projection; ranks each own a contiguous
@@ -57,16 +69,14 @@ class CausalSelfAttention(nn.Module):
         self.local_kv_heads = self.qkv_proj.local_out_features[1] // self.head_dim
         # Row-parallel output projection: input is already sharded along
         # head dimension, output is all-reduced across ranks.
-        self.o_proj = RowParallelLinear(self.num_heads * self.head_dim, config.hidden_size, bias=False)
-        self.rope = (
-            rotary_embedding
-            if rotary_embedding is not None
-            else RotaryEmbedding(config.head_dim, config.max_position_embeddings, config.rope_theta)
-        )
+        self.o_proj = RowParallelLinear(self.num_heads * self.head_dim, config.hidden_size, bias=output_bias)
+        self.rope = rotary_embedding
+        if use_rotary and self.rope is None:
+            self.rope = RotaryEmbedding(config.head_dim, config.max_position_embeddings, config.rope_theta)
         # Optional per-head QK normalization (used by some recent models).
         self.q_norm = RMSNorm(config.head_dim, config.rms_norm_eps) if config.qk_norm else None
         self.k_norm = RMSNorm(config.head_dim, config.rms_norm_eps) if config.qk_norm else None
-        self.train_backend = build_train_attention_backend(self.attn_backend)
+        self.train_backend = build_train_attention_backend(self.attn_backend, fixed_native_tiles=fixed_native_tiles)
         # Inference backend and KV cache buffers are lazily attached: training
         # uses neither, and inference plumbs the cache in via set_kv_cache.
         self.infer_backend: FlashAttnInferBackend | None = None
@@ -116,14 +126,14 @@ class CausalSelfAttention(nn.Module):
         """Apply the model's rotary embedding, with a model override hook."""
 
         del train_meta, infer_meta
-        return self.rope(q, k, position_ids)
+        return (q, k) if self.rope is None else self.rope(q, k, position_ids)
 
     def forward_train(
         self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, train_meta: TrainMeta | None
     ) -> torch.Tensor:
         """Run training FlashAttention then collapse heads back to hidden dim."""
 
-        out = self.train_backend(q, k, v, train_meta)
+        out = self.train_backend(q, k, v, train_meta, softmax_scale=self.softmax_scale)
         out = out.contiguous().view(q.shape[0], q.shape[1], self.local_heads * self.head_dim)
         return self.o_proj(out)
 
@@ -135,8 +145,10 @@ class CausalSelfAttention(nn.Module):
         # Lazy backend init so the FlashAttention functions are only bound when
         # the layer actually serves an inference request.
         if self.infer_backend is None:
-            self.infer_backend = build_infer_attention_backend(self.attn_backend)
-        out = self.infer_backend(q, k, v, self.k_cache, self.v_cache, infer_meta)
+            self.infer_backend = build_infer_attention_backend(
+                self.attn_backend, fixed_native_tiles=self.fixed_native_tiles
+            )
+        out = self.infer_backend(q, k, v, self.k_cache, self.v_cache, infer_meta, softmax_scale=self.softmax_scale)
         out = out.contiguous().view(q.shape[0], q.shape[1], self.local_heads * self.head_dim)
         return self.o_proj(out)
 

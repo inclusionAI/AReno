@@ -42,12 +42,19 @@ class FlashAttnInferBackend(nn.Module):
     fused KV-cache attention path.
     """
 
-    def __init__(self, attn_backend: AttnBackend = "flash", *, decode_num_splits: int | None = None):
+    def __init__(
+        self,
+        attn_backend: AttnBackend = "flash",
+        *,
+        decode_num_splits: int | None = None,
+        fixed_native_tiles: bool = False,
+    ):
         """Bind flash-attn entrypoints once for the module instance."""
 
         super().__init__()
         self.attn_backend = attn_backend
         self.decode_num_splits = decode_num_splits
+        self.fixed_native_tiles = fixed_native_tiles
 
     def forward(
         self,
@@ -109,6 +116,7 @@ class FlashAttnInferBackend(nn.Module):
                     window,
                     scale,
                     store_cache=store,
+                    fixed_tiles=self.fixed_native_tiles,
                 ).view(*q.shape[:-1], v.shape[-1])
             if (
                 meta.mode == "prefill"
@@ -128,6 +136,7 @@ class FlashAttnInferBackend(nn.Module):
                     table=meta.block_table.contiguous(),
                     prefix=meta.cache_seqlens.contiguous(),
                     value_dim=v.shape[-1],
+                    fixed_tiles=self.fixed_native_tiles,
                 ).view(*q.shape[:-1], v.shape[-1])
             if (
                 meta.mode == "decode"
@@ -151,6 +160,7 @@ class FlashAttnInferBackend(nn.Module):
                     table=meta.block_table.contiguous(),
                     update_k=k_flat.contiguous(),
                     update_v=v_flat.contiguous(),
+                    fixed_tiles=self.fixed_native_tiles,
                 ).view(*q.shape[:-1], v.shape[-1])
         v_cache_dim = v_cache.shape[-1]
         call = build_attention_call(q_flat, k_flat, v_flat, window_size, softmax_scale)
@@ -273,11 +283,16 @@ class FlashAttnInferBackend(nn.Module):
 
 
 def build_infer_attention_backend(
-    attn_backend: AttnBackend = "flash", *, decode_num_splits: int | None = None
+    attn_backend: AttnBackend = "flash",
+    *,
+    decode_num_splits: int | None = None,
+    fixed_native_tiles: bool = False,
 ) -> FlashAttnInferBackend:
     """Build the default inference attention backend."""
 
-    return FlashAttnInferBackend(attn_backend=attn_backend, decode_num_splits=decode_num_splits)
+    return FlashAttnInferBackend(
+        attn_backend=attn_backend, decode_num_splits=decode_num_splits, fixed_native_tiles=fixed_native_tiles
+    )
 
 
 @torch._dynamo.disable

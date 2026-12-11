@@ -548,6 +548,29 @@ def test_packed_native_training_gradients(dim, value_dim, kv):
         torch.testing.assert_close(got.float(), want.float(), atol=0.04, rtol=0.04)
 
 
+def test_fixed_native_tiles_match_packed_attention_at_decode_boundaries():
+    from areno.engine.layers.attention_backend.infer import build_infer_attention_backend
+    from areno.engine.layers.attention_backend.train import build_train_attention_backend
+    from areno.engine.runtime.metadata import InferMeta, TrainMeta
+
+    torch.manual_seed(79)
+    length, page, blocks, heads, dim = 705, 16, 64, 12, 64
+    q, k, v = [torch.randn(1, length, heads, dim, device="cuda", dtype=torch.bfloat16) for _ in range(3)]
+    bounds = torch.tensor([0, length], device=q.device, dtype=torch.int32)
+    train = build_train_attention_backend("native", fixed_native_tiles=True)
+    decode = build_infer_attention_backend("native", fixed_native_tiles=True)
+    packed = train(q, k, v, TrainMeta(cu_seqlens=bounds, max_seqlen=length))
+    table = torch.arange(blocks, device=q.device, dtype=torch.int32)[None, :]
+    k_cache, v_cache = [q.new_empty((blocks, page, heads, dim)) for _ in range(2)]
+    k_cache.view(-1, heads, dim)[:length].copy_(k[0])
+    v_cache.view(-1, heads, dim)[:length].copy_(v[0])
+    for pos in (0, 15, 16, 63, 64, 255, 256, 511, 512, length - 1):
+        row = slice(pos, pos + 1)
+        meta = InferMeta(mode="decode", block_table=table, cache_seqlens=bounds.new_tensor([pos]))
+        decoded = decode(q[:, row], k[:, row], v[:, row], k_cache, v_cache, meta)
+        torch.testing.assert_close(decoded, packed[:, row], atol=0, rtol=0)
+
+
 @pytest.mark.parametrize("kda", [False, True])
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 def test_native_delta_packed_gradients(kda, dtype):
