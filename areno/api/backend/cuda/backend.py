@@ -20,6 +20,7 @@ import os
 import sys
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from threading import Lock
 
@@ -96,7 +97,9 @@ class CudaBackend(Backend):
         self._rollout_policy_version = 0
         self._policy_sync_lock = Lock()
         self._rollout_session_active = False
+        self._async_overlap = False
         self._policy_sync_bucket_bytes = 64 * 1024 * 1024
+        self._policy_sync_timeout_s: float | None = None
         self._pending_policy_sync_metrics: dict[str, float] = {}
         # Per-step wall-time accumulators used to print the
         # rollout/train/end-to-end breakdown after `train` completes.
@@ -133,6 +136,8 @@ class CudaBackend(Backend):
         self._rollout_engine = None
         self._separate_rollout = False
         self._rollout_session_active = False
+        self._async_overlap = False
+        self._policy_sync_timeout_s = None
         self._pending_policy_sync_metrics = {}
         for engine in engines:
             engine.close()
@@ -274,8 +279,11 @@ class CudaBackend(Backend):
         # the metadata comparison is cheap and also guards adapter drift.
         from areno.engine.protocol import Op
 
-        train_results = self._require_train_engine().cluster.call(Op.POLICY_SYNC_PLAN)
-        rollout_results = self._require_rollout_engine().cluster.call(Op.POLICY_SYNC_PLAN)
+        # Preparation is local to each partition; only publication needs both plans.
+        train_call = self._require_train_engine().cluster.submit(Op.POLICY_SYNC_PLAN)
+        rollout_call = self._require_rollout_engine().cluster.submit(Op.POLICY_SYNC_PLAN)
+        train_results = train_call.result(timeout=self._policy_sync_timeout_s)
+        rollout_results = rollout_call.result(timeout=self._policy_sync_timeout_s)
         train_plan = train_results[0]
         rollout_plan = rollout_results[0]
         if any(result != train_plan for result in train_results):
@@ -294,39 +302,95 @@ class CudaBackend(Backend):
             if self._train_policy_version == self._rollout_policy_version:
                 return
             sync_started = time.perf_counter()
-            self._validate_policy_plans()
-            from areno.engine.protocol import Op, PolicySyncPayload
+            sync_started_at_s = time.time()
+            source_version = self._train_policy_version
+            destination_version = self._rollout_policy_version
+            try:
+                self._validate_policy_plans()
+                plan_time_s = time.perf_counter() - sync_started
+                from areno.engine.protocol import Op, PolicySyncPayload
 
-            version = self._train_policy_version
-            payload = PolicySyncPayload(version=version, bucket_bytes=self._policy_sync_bucket_bytes)
-            train_call = self._require_train_engine().cluster.submit(Op.POLICY_SYNC_PUBLISH, payload)
-            rollout_call = self._require_rollout_engine().cluster.submit(Op.POLICY_SYNC_RECEIVE, payload)
-            train_call.result()
-            rollout_results = rollout_call.result()
-            self._rollout_policy_version = version
-            summary = next((result for result in rollout_results if isinstance(result, dict)), None)
-            if summary is not None:
-                total_s = time.perf_counter() - sync_started
-                transfer_s = max(float(result["elapsed_s"]) for result in rollout_results if isinstance(result, dict))
-                transferred_bytes = int(summary["bytes"])
-                tensors = int(summary["tensors"])
-                throughput_gbps = transferred_bytes * 8 / max(transfer_s, 1e-12) / 1e9
-                self._pending_policy_sync_metrics = {
-                    "policy_sync_time_s": total_s,
-                    "policy_sync_transfer_time_s": transfer_s,
-                    "policy_sync_bytes": float(transferred_bytes),
-                    "policy_sync_tensors": float(tensors),
-                    "policy_sync_throughput_gbps": throughput_gbps,
-                }
-                logger.info(
-                    "policy_sync version=%d total_s=%.6f transfer_s=%.6f bytes=%d tensors=%d throughput_gbps=%.3f",
-                    version,
-                    total_s,
-                    transfer_s,
-                    transferred_bytes,
-                    tensors,
-                    throughput_gbps,
+                payload = PolicySyncPayload(
+                    version=source_version,
+                    bucket_bytes=self._policy_sync_bucket_bytes,
                 )
+                train_call = self._require_train_engine().cluster.submit(Op.POLICY_SYNC_PUBLISH, payload)
+                rollout_call = self._require_rollout_engine().cluster.submit(Op.POLICY_SYNC_RECEIVE, payload)
+                train_results = train_call.result(timeout=self._policy_sync_timeout_s)
+                rollout_results = rollout_call.result(timeout=self._policy_sync_timeout_s)
+                results = train_results + rollout_results
+                if not results or any(not isinstance(result, dict) for result in results):
+                    raise RuntimeError("policy synchronization workers did not return transfer summaries")
+                fields = ("version", "bytes", "tensors")
+                expected = tuple(results[0][field] for field in fields)
+                if expected[0] != source_version or any(
+                    tuple(result[field] for field in fields) != expected for result in results[1:]
+                ):
+                    raise RuntimeError("policy synchronization workers returned inconsistent transfer summaries")
+            except BaseException as error:
+                sync_finished_at_s = time.time()
+                logger.error(
+                    "policy_sync_failed source_version=%d destination_version=%d started_at_s=%.6f "
+                    "finished_at_s=%.6f total_s=%.6f failure_reason=%s",
+                    source_version,
+                    destination_version,
+                    sync_started_at_s,
+                    sync_finished_at_s,
+                    time.perf_counter() - sync_started,
+                    f"{type(error).__name__}: {error}",
+                )
+                raise
+
+            self._rollout_policy_version = source_version
+            sync_finished_at_s = time.time()
+            total_s = time.perf_counter() - sync_started
+            transfer_s = max(float(result["elapsed_s"]) for result in results)
+            transferred_bytes = int(results[0]["bytes"])
+            tensors = int(results[0]["tensors"])
+            throughput_gbps = transferred_bytes * 8 / max(transfer_s, 1e-12) / 1e9
+            self._pending_policy_sync_metrics = {
+                "policy_sync_time_s": total_s,
+                "policy_sync_plan_time_s": plan_time_s,
+                "policy_sync_transfer_time_s": transfer_s,
+                "policy_sync_bytes": float(transferred_bytes),
+                "policy_sync_tensors": float(tensors),
+                "policy_sync_throughput_gbps": throughput_gbps,
+                "policy_sync_source_version": float(source_version),
+                "policy_sync_destination_version": float(self._rollout_policy_version),
+                "policy_sync_started_at_s": sync_started_at_s,
+                "policy_sync_finished_at_s": sync_finished_at_s,
+            }
+            logger.info(
+                "policy_sync source_version=%d destination_version=%d started_at_s=%.6f finished_at_s=%.6f "
+                "total_s=%.6f transfer_s=%.6f bytes=%d tensors=%d throughput_gbps=%.3f",
+                source_version,
+                self._rollout_policy_version,
+                sync_started_at_s,
+                sync_finished_at_s,
+                total_s,
+                transfer_s,
+                transferred_bytes,
+                tensors,
+                throughput_gbps,
+            )
+
+    def enable_async_overlap(self, *, policy_sync_timeout_s: float | None = None) -> None:
+        """Allow disjoint rollout and train engines to run concurrently."""
+
+        if not self._separate_rollout:
+            raise RuntimeError("async rollout/train overlap requires a separate rollout engine")
+        if policy_sync_timeout_s is not None and policy_sync_timeout_s <= 0:
+            raise ValueError("policy_sync_timeout_s must be positive")
+        self._policy_sync_timeout_s = policy_sync_timeout_s
+        self._async_overlap = True
+
+    def rollout_policy_version(self, ctx: Context) -> int | None:
+        del ctx
+        return self._rollout_policy_version if self._separate_rollout else None
+
+    def train_policy_version(self, ctx: Context) -> int | None:
+        del ctx
+        return self._train_policy_version if self._separate_rollout else None
 
     def rollout_batch(
         self,
@@ -343,6 +407,7 @@ class CudaBackend(Backend):
             raise ValueError("prompt_features must have the same length as prompt_tokens")
         if not self._rollout_session_active:
             self._sync_policy_if_needed()
+        policy_version = self._rollout_policy_version if self._separate_rollout else None
         # Replicate each already-tokenized prompt `n_samples` times so the
         # engine treats each completion as independent while preserving the
         # `[prompt0_sample0, prompt0_sample1, ..., promptN_sampleK]` layout.
@@ -350,7 +415,7 @@ class CudaBackend(Backend):
         flat_features = expand_prompt_features(prompt_features, len(prompt_tokens), n_samples)
         options = rollout_options(ctx, sampling_params)
 
-        if self._step_e2e_start is None:
+        if not self._async_overlap and self._step_e2e_start is None:
             self._step_e2e_start = time.perf_counter()
             self._step_rollout_time_s = 0.0
         # Translate the public SamplingParams into the engine's native type.
@@ -380,6 +445,7 @@ class CudaBackend(Backend):
             len(prompt_tokens),
             n_samples,
             adapter_version=rollout.adapter_version,
+            policy_version=policy_version,
         )
 
     def begin_rollout_session(self, ctx: Context) -> None:
@@ -464,10 +530,11 @@ class CudaBackend(Backend):
             raise ValueError("prompt_features must have the same length as prompt_tokens")
         if not self._rollout_session_active:
             await asyncio.to_thread(self._sync_policy_if_needed)
+        policy_version = self._rollout_policy_version if self._separate_rollout else None
         prompts = expand_prompts(prompt_tokens, n_samples)
         flat_features = expand_prompt_features(prompt_features, len(prompt_tokens), n_samples)
         options = rollout_options(ctx, sampling_params)
-        if self._step_e2e_start is None:
+        if not self._async_overlap and self._step_e2e_start is None:
             self._step_e2e_start = time.perf_counter()
             self._step_rollout_time_s = 0.0
         rollout = await engine.generate_rollout_async(
@@ -493,6 +560,7 @@ class CudaBackend(Backend):
             len(prompt_tokens),
             n_samples,
             adapter_version=rollout.adapter_version,
+            policy_version=policy_version,
         )
 
     def train(
@@ -506,7 +574,7 @@ class CudaBackend(Backend):
         engine = self._require_train_engine()
         if not callable(loss_fn):
             raise ValueError("CudaBackend requires a callable loss_fn")
-        if self._separate_rollout and self._rollout_session_active:
+        if self._separate_rollout and self._rollout_session_active and not self._async_overlap:
             raise RuntimeError("cannot update policy weights during an active rollout session")
 
         if engine.config.runtime.decision_head is not None:
@@ -518,7 +586,7 @@ class CudaBackend(Backend):
             return train_questions(self, ctx, batch_data, loss_fn=loss_fn, mini_bs=mini_bs)
 
         train_start = time.perf_counter()
-        if self._step_e2e_start is None:
+        if not self._async_overlap and self._step_e2e_start is None:
             self._step_e2e_start = train_start
             self._step_rollout_time_s = 0.0
         losses = []
@@ -586,12 +654,16 @@ class CudaBackend(Backend):
                 count = sum(len(pack["_label_questions"]) for pack in group)
                 for pack in group:
                     pack["_label_weight"] = len(pack["_label_questions"]) * len(group) / count
-        stats_list = engine.step(packs, gradient_accumulation_steps=gradient_accumulation_steps)
-        if self._separate_rollout and any(bool(stats.stepped) for stats in stats_list):
-            adapter_versions = [stats.adapter_version for stats in stats_list if stats.adapter_version is not None]
-            self._train_policy_version = (
-                int(adapter_versions[-1]) if adapter_versions else self._train_policy_version + 1
-            )
+        step_guard = self._policy_sync_lock if self._async_overlap else nullcontext()
+        with step_guard:
+            stats_list = engine.step(packs, gradient_accumulation_steps=gradient_accumulation_steps)
+            if self._separate_rollout and any(bool(stats.stepped) for stats in stats_list):
+                adapter_versions = [stats.adapter_version for stats in stats_list if stats.adapter_version is not None]
+                self._train_policy_version = (
+                    int(adapter_versions[-1]) if adapter_versions else self._train_policy_version + 1
+                )
+            policy_sync_metrics = self._pending_policy_sync_metrics
+            self._pending_policy_sync_metrics = {}
         train_time_s = time.perf_counter() - train_start
         metric_rows: list[dict[str, float]] = []
         for stats in stats_list:
@@ -607,8 +679,7 @@ class CudaBackend(Backend):
             values = [row[name] for row in metric_rows if name in row]
             if values:
                 result[name] = max(values)
-        result.update(self._pending_policy_sync_metrics)
-        self._pending_policy_sync_metrics = {}
+        result.update(policy_sync_metrics)
         if self._step_e2e_start is not None:
             step_e2e_time_s = time.perf_counter() - self._step_e2e_start
             self._step_e2e_start = None

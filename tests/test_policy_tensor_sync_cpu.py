@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
@@ -335,17 +337,26 @@ def _gloo_policy_sync_worker(global_rank: int, port: int, output_queue) -> None:
             local = full.chunk(2, dim=0)[local_rank].clone()
         else:
             local = torch.zeros(4, 2)
-        task = _TensorParallelGatherTask(local, dim=0)
-        layout = task.policy_layout()
-        meta = PolicyTensorMeta("weight", layout.shape, "float32", layout.nbytes)
+        bias = torch.tensor([1.5]) if role == "train" else torch.zeros(1)
+        scale = torch.tensor([2.0, 3.0]) if role == "train" else torch.zeros(2)
+        count = torch.tensor([17, 21]) if role == "train" else torch.zeros(2, dtype=torch.int64)
         worker = type("Worker", (), {})()
-        worker._policy_sync_plan = {"weight": task}
-        worker._policy_sync_metadata = (meta,)
-        worker._policy_sync_buffer = None
-        transfer_policy_weights(worker, PolicySyncPayload(version=1, bucket_bytes=16))
+        worker._policy_sync_plan = {
+            "weight": _TensorParallelGatherTask(local, dim=0),
+            "bias": _ReplicatedTensorTask(bias),
+            "scale": _ReplicatedTensorTask(scale),
+            "count": _ReplicatedTensorTask(count),
+        }
+        worker._policy_sync_metadata = tuple(
+            PolicyTensorMeta(key, layout.shape, str(layout.dtype).removeprefix("torch."), layout.nbytes)
+            for key, task in worker._policy_sync_plan.items()
+            for layout in (task.policy_layout(),)
+        )
+        with patch.object(dist, "broadcast", wraps=dist.broadcast) as broadcast:
+            stats = transfer_policy_weights(worker, PolicySyncPayload(version=1, bucket_bytes=16))
         dist.barrier()
         if role == "rollout":
-            output_queue.put(local.tolist())
+            output_queue.put((local.tolist(), bias.tolist(), scale.tolist(), count.tolist(), broadcast.call_count, stats))
     finally:
         destroy_process_group()
 
@@ -362,7 +373,11 @@ def test_real_gloo_collectives_reshard_train_tp2_to_rollout_tp1() -> None:
     for process in processes:
         process.join(timeout=30)
     assert [process.exitcode for process in processes] == [0, 0, 0]
-    assert output_queue.get(timeout=5) == torch.arange(8, dtype=torch.float32).reshape(4, 2).tolist()
+    weight, bias, scale, count, broadcasts, stats = output_queue.get(timeout=5)
+    assert weight == torch.arange(8, dtype=torch.float32).reshape(4, 2).tolist()
+    assert (bias, scale, count) == ([1.5], [2.0, 3.0], [17, 21])
+    assert broadcasts == 4  # two weight chunks, one coalesced float bucket, and one int bucket
+    assert (stats["tensors"], stats["bytes"]) == (4, 60)
 
 
 def _gloo_policy_sync_reverse_worker(global_rank: int, port: int, output_queue) -> None:
