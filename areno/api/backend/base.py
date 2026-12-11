@@ -98,6 +98,24 @@ class Backend(ABC):
 
         return None
 
+    def enable_async_overlap(self, *, policy_sync_timeout_s: float | None = None) -> None:
+        """Enable experimental rollout/train overlap when supported."""
+
+        del policy_sync_timeout_s
+        raise RuntimeError(f"{type(self).__name__} does not support async rollout/train overlap")
+
+    def rollout_policy_version(self, ctx: Context) -> int | None:
+        """Return the policy version currently loaded by rollout workers."""
+
+        del ctx
+        return None
+
+    def train_policy_version(self, ctx: Context) -> int | None:
+        """Return the latest completed optimizer version."""
+
+        del ctx
+        return None
+
     def decision_parameters(self, ctx: Context) -> dict[str, int]:
         """Canonical trainable parameter counts for a joint decision model."""
         raise NotImplementedError("this backend does not support decision heads")
