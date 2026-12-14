@@ -5,26 +5,30 @@ description: Measure and diagnose AReno rollout, prefill, decode, training, chec
 
 # Profile AReno Performance
 
+Set `SKILL_DIR` to the absolute directory containing this SKILL.md. Run helpers from the task workspace.
+
+Before local AReno execution, follow [setup](../areno-setup/SKILL.md) on the target host. It checks the runtime and automatically clones and pip installs AReno if missing. Skip installation for offline artifact analysis.
+
 Profile a bounded, representative train or serve workload. Collect low-overhead
 time, GPU, process, and TensorBoard evidence first; use sampling or tracing only
 after those signals identify the subsystem to inspect.
 
 ```bash
-python .agents/skills/areno-profile-performance/scripts/monitor_gpu.py \
+python "$SKILL_DIR"/scripts/monitor_gpu.py \
   --pid <areno-pid> --duration 60 --output /tmp/areno-gpu.jsonl
-python .agents/skills/areno-profile-performance/scripts/monitor_process.py \
+python "$SKILL_DIR"/scripts/monitor_process.py \
   --pid <areno-pid> --duration 60 --output /tmp/areno-process.jsonl
-python .agents/skills/areno-profile-performance/scripts/summarize_monitor.py \
+python "$SKILL_DIR"/scripts/summarize_monitor.py \
   /tmp/areno-gpu.jsonl
-python .agents/skills/areno-profile-performance/scripts/summarize_monitor.py \
+python "$SKILL_DIR"/scripts/summarize_monitor.py \
   /tmp/areno-process.jsonl
-python .agents/skills/areno-profile-performance/scripts/summarize_events.py \
+python "$SKILL_DIR"/scripts/summarize_events.py \
   <metrics-dir> --list
-python .agents/skills/areno-profile-performance/scripts/summarize_events.py \
+python "$SKILL_DIR"/scripts/summarize_events.py \
   <metrics-dir> --pattern 'time/*' --pattern '*throughput*' --drop-first 1
-python .agents/skills/areno-profile-performance/scripts/probe_openai_latency.py \
+python "$SKILL_DIR"/scripts/probe_openai_latency.py \
   --base-url http://127.0.0.1:8000 --model <model> --requests 16 --concurrency 4
-python .agents/skills/areno-profile-performance/scripts/build_nsys_command.py \
+python "$SKILL_DIR"/scripts/build_nsys_command.py \
   --output /tmp/areno-profile -- <bounded-command> [args...]
 ```
 

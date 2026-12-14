@@ -5,7 +5,11 @@ description: Run, configure, retry, and validate AReno SFT, DPO, GSPO, GRPO, PPO
 
 # Run AReno Training
 
-Read repository `AGENTS.md`, `CODEMAP.md`, and current `areno train --help` before building a command.
+Set `SKILL_DIR` to the absolute directory containing this SKILL.md. Run helpers from the task workspace.
+
+Before local AReno execution, follow [setup](../areno-setup/SKILL.md) on the target host. It checks the runtime and automatically clones and pip installs AReno if missing. Skip installation for offline artifact analysis.
+
+Check the installed `areno train --help`. Read `AGENTS.md` and `CODEMAP.md` when working in a checkout. Resolve package paths via `python -c "import areno; print(areno.__file__)"`. Use the installed version when no Git metadata exists.
 
 For remote model or dataset references, explicitly pass
 `--model-hub modelscope`. Do not substitute a Hugging Face download when the
@@ -16,7 +20,7 @@ ModelScope asset is missing; request a valid ModelScope ID or local path.
 Read [references/algorithm-matrix.md](references/algorithm-matrix.md). Inspect a bounded dataset sample with:
 
 ```bash
-python .agents/skills/areno-run-training/scripts/inspect_dataset.py \
+python "$SKILL_DIR"/scripts/inspect_dataset.py \
   --dataset-path <path-or-ref> --model-hub modelscope \
   [--loader examples/.../dataset_loader.py] --algo <algo>
 ```
@@ -25,13 +29,13 @@ Do not build or run the training command until this inspection returns
 `"ok": true`. If raw rollout rows lack `prompt` or `messages`, select a
 dataset loader and rerun the inspection with `--loader`; pass the same path to
 training as `--dataset-loader-fn`. For GSM8K-style `question`/`answer` rows,
-use `examples/math/dataset_loader.py`.
+use `examples/math/dataset_loader.py` if available. Outside a checkout create a local `load_training_dataset(path, *, default_loader)` that maps question to prompt while retaining answer. A file reward defines `reward_fn(record) -> float` and reads `record.completion` and `record.source_record`.
 
 Use [scripts/read_metrics.py](scripts/read_metrics.py) to inspect event keys or selected scalar series. Do not parse stdout as the metric source.
 
 ## Workflow
 
-1. Record `git rev-parse HEAD`, environment facts from `areno env --json` and `areno check`, GPU state, checkpoint source, ModelScope dataset source, and resolved local paths.
+1. Record the package version or `git rev-parse HEAD`, environment facts from `areno env --json` and `areno check`, GPU state, checkpoint source, ModelScope dataset source, and resolved local paths.
 2. Classify SFT, DPO, rollout RL, or agentic RL. Read [references/data-contracts.md](references/data-contracts.md).
 3. Inspect both the raw schema and the normalized schema. Treat a missing rollout `prompt`/`messages` as a required-loader error, not a warning.
 4. Build the smallest command expressing the requested real workload. Preserve user-provided `max_new_tokens` and `max_context_len`, and include the verified loader with `--dataset-loader-fn`.

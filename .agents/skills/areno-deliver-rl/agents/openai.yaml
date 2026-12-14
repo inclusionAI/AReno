@@ -1,0 +1,4 @@
+interface:
+  display_name: "AReno End-to-End RL"
+  short_description: "Build, benchmark, train and evaluate a custom RL task"
+  default_prompt: "Use $areno-deliver-rl to train a tic-tac-toe policy, compare settings, and deliver charts and the Dashboard job URL."

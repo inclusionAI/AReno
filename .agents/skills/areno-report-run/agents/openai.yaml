@@ -1,0 +1,4 @@
+interface:
+  display_name: "AReno Run Report"
+  short_description: "Plot recorded metrics and verify the Dashboard job"
+  default_prompt: "Use $areno-report-run to chart my AReno run and find its Dashboard link."
