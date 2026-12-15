@@ -59,7 +59,7 @@ Before running a workload, [setup](.agents/skills/areno-setup/SKILL.md) checks t
 ## Installation
 
 Use Python 3.10 or later. On Apple Silicon, use native arm64 Python for MLX.
-For NVIDIA GPUs on Linux (x86_64 or aarch64) or WSL2, use the [repository installer](#repository) to build the CUDA extension.
+For NVIDIA GPUs on Linux (x86_64 or aarch64) or WSL2, follow the [CUDA setup guide](docs/getting-started/installation.rst#install-cuda-areno) to build the CUDA extension.
 For Ascend NPUs, follow the [NPU setup guide](docs/concepts/npu.rst#installation).
 
 ### Python Package
@@ -80,12 +80,10 @@ pip install git+https://github.com/inclusionAI/AReno.git
 
 ### Repository
 
-Clone the repository to run the [Quick Start](#quick-start) examples or build AReno for your hardware.
+Clone the repository to get the [Quick Start](#quick-start) examples.
 
 ```bash
 git clone https://github.com/inclusionAI/AReno.git
-cd AReno
-bash scripts/install.sh
 ```
 
 ### Docker
@@ -212,14 +210,10 @@ See the documentation for the full `Trainer` API.
 
 ## Development
 
-If you want to contribute to AReno or customize it for your own needs, read the [contribution guide](CONTRIBUTING.md) and make a development install:
+To contribute to AReno, read the [contribution guide](CONTRIBUTING.md), [clone the repository](#repository), and set up the pre-commit hooks.
 
 ```bash
-git clone https://github.com/inclusionAI/AReno.git
 cd AReno
-bash scripts/install.sh
-
-# Set up pre-commit hooks (formatting, linting, commit message checks)
 pip install pre-commit
 pre-commit install --install-hooks
 ```
