@@ -80,10 +80,19 @@ pip install git+https://github.com/inclusionAI/AReno.git
 
 ### Repository
 
-Clone the repository to get the [Quick Start](#quick-start) examples.
+Clone the repository and install AReno in editable mode to run the [Quick Start](#quick-start) examples or work on the code.
 
 ```bash
 git clone https://github.com/inclusionAI/AReno.git
+cd AReno
+pip install -e .
+```
+
+For CUDA or Ascend NPU builds, install the build dependencies first and use this command in place of `pip install -e .`.
+Disabling build isolation lets the build use PyTorch and, on Ascend, `torch_npu` from your active environment.
+
+```bash
+pip install -e . --no-build-isolation
 ```
 
 ### Docker
@@ -210,10 +219,9 @@ See the documentation for the full `Trainer` API.
 
 ## Development
 
-To contribute to AReno, read the [contribution guide](CONTRIBUTING.md), [clone the repository](#repository), and set up the pre-commit hooks.
+Read the [contribution guide](CONTRIBUTING.md) and complete the [editable install](#repository). From the repository root, set up the pre-commit hooks.
 
 ```bash
-cd AReno
 pip install pre-commit
 pre-commit install --install-hooks
 ```
