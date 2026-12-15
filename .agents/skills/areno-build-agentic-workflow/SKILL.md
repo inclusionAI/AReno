@@ -5,15 +5,19 @@ description: Create or debug an AReno multi-turn agentic dataset, run_agent impl
 
 # Build an AReno Agentic Workflow
 
-Inspect the nearest example under `examples/agentic/` and public types in `areno/api/agentic.py` before implementation.
+Set `SKILL_DIR` to the absolute directory containing this SKILL.md. Run helpers from the task workspace.
+
+Before local AReno execution, follow [setup](../areno-setup/SKILL.md) on the target host. It checks the runtime and automatically clones and pip installs AReno if missing. Skip installation for offline artifact analysis.
+
+Inspect the installed `areno.api.agentic` types. When available, compare the nearest `examples/agentic/` example. Outside a checkout, keep task hooks in the experiment directory and use the local loader path below.
 
 Develop on a local branch and pull committed changes into remote validation
 hosts. Use ModelScope for remote checkpoint and dataset references.
 
 ```bash
-python .agents/skills/areno-build-agentic-workflow/scripts/validate_transcript.py transcript.json
-python .agents/skills/areno-run-training/scripts/inspect_dataset.py \
-  --dataset-path data.jsonl --loader examples/agentic/<name>/dataset_loader.py --algo gspo
+python "$SKILL_DIR"/scripts/validate_transcript.py transcript.json
+python "$SKILL_DIR"/../areno-run-training/scripts/inspect_dataset.py \
+  --dataset-path data.jsonl --loader ./dataset_loader.py --algo gspo
 ```
 
 ## Workflow

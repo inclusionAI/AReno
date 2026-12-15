@@ -26,6 +26,30 @@ AReno's mission is to make LLM RL **accessible** for a broad community of resear
 > We hope AReno makes scaling up your ideas locally both fast and
 > delightful. Enjoy!
 
+## Agent skills
+
+Install the [AReno skills](.agents/skills) from any directory with Node.js 22.20+ and Git. Run this command in a terminal and select your coding agents. No local AReno checkout is required.
+
+```bash
+npx --yes skills add inclusionAI/AReno -g --skill '*'
+```
+
+For a non-interactive install, append the flags for your agent. Start a new session after installation.
+
+| Agent | Append to the command | Example invocation |
+| --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/quickstart) | `-a claude-code -y` | `/areno-deliver-rl` |
+| [Codex](https://github.com/openai/codex) | `-a codex -y` | `$areno-deliver-rl` |
+| [Pi](https://pi.dev/) | `-a pi -y` | `/skill:areno-deliver-rl` |
+
+Try a natural-language request in any supported agent.
+
+- **Train a policy** — “Train Qwen/Qwen3-0.6B on tic-tac-toe with AReno. Compare two configurations on this host, train the faster one and return held-out scores, charts and the Dashboard link.”
+- **Adapt a model** — “Add my checkpoint family to AReno and verify save and reload.”
+- **Profile performance** — “Identify the slowest stage in my AReno training run.”
+
+Before running a workload, [setup](.agents/skills/areno-setup/SKILL.md) checks the target environment. If AReno is missing, it clones the official repository and runs its pip installer. Training still needs a supported backend.
+
 ## Highlights
 
 - 🔌 **Plug-and-play**: Run SFT, DPO, GSPO, GRPO, and PPO through a unified CLI or the Python [Trainer](areno/api/trainer.py) API.

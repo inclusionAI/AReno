@@ -1,0 +1,4 @@
+interface:
+  display_name: "AReno Setup"
+  short_description: "Detect, install and verify the AReno runtime"
+  default_prompt: "Use $areno-setup to check this host and install AReno if missing."

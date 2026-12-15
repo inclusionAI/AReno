@@ -5,6 +5,10 @@ description: Add or modify an AReno algorithm, trainer, loss, advantage calculat
 
 # Add an AReno Algorithm
 
+Set `SKILL_DIR` to the absolute directory containing this SKILL.md. Run helpers from the task workspace. For source changes use a writable AReno tree, read its `AGENTS.md` and `CODEMAP.md`, and verify the active Python imports that tree. If absent, obtain the requested revision from https://github.com/inclusionAI/AReno in a separate workspace. Keep installed packages and skill files intact.
+
+Before local AReno execution, follow [setup](../areno-setup/SKILL.md) on the target host. It checks the runtime and automatically clones and pip installs AReno if missing. Skip installation for offline artifact analysis.
+
 Start from `AlgorithmSpec` and registration in `areno/api/algorithms.py`; do not add factory branches.
 
 Develop on a dedicated local branch. Commit changes locally, then update the
@@ -13,7 +17,7 @@ the remote host. Use ModelScope for any model or dataset references used by the
 validation workload.
 
 ```bash
-python .agents/skills/areno-add-algorithm/scripts/inspect_algorithms.py
+python "$SKILL_DIR"/scripts/inspect_algorithms.py
 ```
 
 ## Workflow

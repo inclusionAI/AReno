@@ -5,7 +5,11 @@ description: Add or debug an AReno model family, including config conversion, mo
 
 # Adapt an AReno Model
 
-Read `AGENTS.md`, `CODEMAP.md`, the nearest registered adapter, and the upstream reference implementation. External frameworks define semantics only unless AReno explicitly owns the dependency.
+Set `SKILL_DIR` to the absolute directory containing this SKILL.md. Run helpers from the task workspace. For source changes use a writable AReno tree, read its `AGENTS.md` and `CODEMAP.md`, and verify the active Python imports that tree. If absent, obtain the requested revision from https://github.com/inclusionAI/AReno in a separate workspace. Keep installed packages and skill files intact.
+
+Before local AReno execution, follow [setup](../areno-setup/SKILL.md) on the target host. It checks the runtime and automatically clones and pip installs AReno if missing. Skip installation for offline artifact analysis.
+
+Read the nearest registered adapter and the upstream reference implementation. Follow `areno/models/__init__.py` for lazy group registration and model-type aliases, and `areno/models/registry.py` for dispatch. See the GPT-2 plugin and `tests/test_gpt2_adapter_cpu.py` for a compact example. External frameworks define semantics only unless AReno explicitly owns the dependency.
 
 Develop in a dedicated local branch and update a remote GPU checkout only by
 pulling that committed branch. Read
@@ -16,7 +20,7 @@ assets from ModelScope as described in
 ## Inventory first
 
 ```bash
-python .agents/skills/areno-model-adaptation/scripts/inspect_checkpoint.py <checkpoint> \
+python "$SKILL_DIR"/scripts/inspect_checkpoint.py <checkpoint> \
   [--pattern 'model.layers.*'] [--limit 200]
 ```
 

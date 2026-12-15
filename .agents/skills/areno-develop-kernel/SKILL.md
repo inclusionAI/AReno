@@ -5,6 +5,10 @@ description: Develop, optimize, debug, and validate an AReno CUDA, Triton, fused
 
 # Develop an AReno Kernel
 
+Set `SKILL_DIR` to the absolute directory containing this SKILL.md. Run helpers from the task workspace. For source changes use a writable AReno tree, read its `AGENTS.md` and `CODEMAP.md`, and verify the active Python imports that tree. If absent, obtain the requested revision from https://github.com/inclusionAI/AReno in a separate workspace. Keep installed packages and skill files intact.
+
+Before local AReno execution, follow [setup](../areno-setup/SKILL.md) on the target host. It checks the runtime and automatically clones and pip installs AReno if missing. Skip installation for offline artifact analysis.
+
 Define the mathematical reference, shapes, dtype, layout, supported devices, and backward contract before implementation.
 
 Develop and commit on a local branch. A remote GPU checkout is validation-only:
@@ -15,11 +19,11 @@ pull the committed branch there, and never edit or copy source files into it.
 Both callables must accept one tensor and return one tensor:
 
 ```bash
-python .agents/skills/areno-develop-kernel/scripts/check_operator.py \
+python "$SKILL_DIR"/scripts/check_operator.py \
   --reference package.module:reference --candidate package.module:candidate \
   --shape 8,16 --dtype float32 --device cuda
 
-python .agents/skills/areno-develop-kernel/scripts/benchmark_operator.py \
+python "$SKILL_DIR"/scripts/benchmark_operator.py \
   --callable package.module:candidate --shape 8,16 --dtype float16 --device cuda
 ```
 

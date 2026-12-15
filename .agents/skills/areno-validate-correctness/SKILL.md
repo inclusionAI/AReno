@@ -5,14 +5,18 @@ description: Compare an AReno branch, model, checkpoint, algorithm, scheduler, o
 
 # Validate AReno Correctness
 
-Create an isolated baseline worktree. Keep checkpoint, input, seed, algorithm, topology, dtype, and bounded step count identical.
+Set `SKILL_DIR` to the absolute directory containing this SKILL.md. Run helpers from the task workspace.
+
+Before local AReno execution, follow [setup](../areno-setup/SKILL.md) on the target host. It checks the runtime and automatically clones and pip installs AReno if missing. Skip installation for offline artifact analysis.
+
+For source comparisons create an isolated baseline worktree. For saved artifacts use their recorded versions. Keep checkpoint, input, seed, algorithm, topology, dtype, and bounded step count identical.
 
 ## Primitives
 
 ```bash
-python .agents/skills/areno-validate-correctness/scripts/compare_metrics.py BASE_DIR CANDIDATE_DIR --metric train/loss
-python .agents/skills/areno-validate-correctness/scripts/compare_arrays.py base.json candidate.json --atol 1e-5 --rtol 1e-4
-python .agents/skills/areno-model-adaptation/scripts/inspect_checkpoint.py /path/to/checkpoint
+python "$SKILL_DIR"/scripts/compare_metrics.py BASE_DIR CANDIDATE_DIR --metric train/loss
+python "$SKILL_DIR"/scripts/compare_arrays.py base.json candidate.json --atol 1e-5 --rtol 1e-4
+python "$SKILL_DIR"/../areno-model-adaptation/scripts/inspect_checkpoint.py /path/to/checkpoint
 ```
 
 Read [references/validation-matrix.md](references/validation-matrix.md). Select invariants based on ownership; final loss alone is insufficient for model, algorithm, scheduler, or kernel changes.
