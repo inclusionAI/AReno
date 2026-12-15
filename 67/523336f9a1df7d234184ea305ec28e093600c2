@@ -1,0 +1,22 @@
+README.md
+  s_fdea6427d85076::t_ff6c36e2e37ade 62,83,213
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "67523336f9a1df7d234184ea305ec28e093600c2",
+  "prompts": {},
+  "sessions": {
+    "s_fdea6427d85076": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2784f-6dda-78f0-83d8-1995ef5f134d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ff6c36e2e37ade": 8
+  }
+}
