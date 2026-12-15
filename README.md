@@ -58,25 +58,33 @@ Before running a workload, [setup](.agents/skills/areno-setup/SKILL.md) checks t
 
 ## Installation
 
-Use Python 3.10 or later. On Apple Silicon, use native arm64 Python for MLX.
-For NVIDIA GPUs on Linux (x86_64 or aarch64) or WSL2, follow the [CUDA setup guide](docs/getting-started/installation.rst#install-cuda-areno) to build the CUDA extension.
-For Ascend NPUs, follow the [NPU setup guide](docs/concepts/npu.rst#installation).
+Use Python 3.10 or later. Choose one installation method below.
+
+- **[CUDA](docs/getting-started/installation.rst#install-cuda-areno)** — On Linux or WSL2, install the CUDA toolkit, CUDA-enabled PyTorch 2.6 or later, and `psutil`.
+- **[Ascend NPU](docs/concepts/npu.rst#installation)** — Set up CANN and compatible versions of PyTorch and `torch_npu`.
+- **Apple Silicon** — Use native arm64 Python for MLX and omit `--no-build-isolation`.
+
+For CUDA and Ascend, install `setuptools>=69` and `wheel` first. The commands below use `--no-build-isolation` so native extensions build against the PyTorch packages in your active environment.
 
 ### Python Package
 
 Install the latest release from [PyPI](https://pypi.org/project/areno/).
 
 ```bash
-pip install areno
+pip install areno --no-build-isolation
 ```
+
+On Apple Silicon, run `pip install areno`.
 
 ### From source
 
 Install the latest changes from the `main` branch before the next release.
 
 ```bash
-pip install git+https://github.com/inclusionAI/AReno.git
+pip install git+https://github.com/inclusionAI/AReno.git --no-build-isolation
 ```
+
+On Apple Silicon, run `pip install git+https://github.com/inclusionAI/AReno.git`.
 
 ### Repository
 
@@ -85,15 +93,10 @@ Clone the repository and install AReno in editable mode to run the [Quick Start]
 ```bash
 git clone https://github.com/inclusionAI/AReno.git
 cd AReno
-pip install -e .
-```
-
-For CUDA or Ascend NPU builds, install the build dependencies first and use this command in place of `pip install -e .`.
-Disabling build isolation lets the build use PyTorch and, on Ascend, `torch_npu` from your active environment.
-
-```bash
 pip install -e . --no-build-isolation
 ```
+
+On Apple Silicon, use `pip install -e .` for the last step.
 
 ### Docker
 
