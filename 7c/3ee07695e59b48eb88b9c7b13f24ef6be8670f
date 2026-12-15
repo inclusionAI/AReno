@@ -1,0 +1,166 @@
+recipes/original/Qwen3_(4B)-Instruct.ipynb
+  s_e11c9d303ca03c::t_08fea2b18546fe 1-381
+recipes/general_announcement.md
+  s_e11c9d303ca03c::t_49b933e0c4bc87 2,4,6-7
+  s_e11c9d303ca03c::t_1e5d8fc04e40bb 3,5
+  s_e11c9d303ca03c::t_33620e6b42d9b5 1,8,10-12
+  s_e11c9d303ca03c::t_29021ae0273e1f 9
+recipes/notebook/Qwen3_(4B)-Instruct.ipynb
+  s_e11c9d303ca03c::t_08a75fc6182d1d 1-4,31-44,47-108,111-169,172-318,321-439
+  s_e11c9d303ca03c::t_2ec5113a7c1ca9 9,11,13-14
+  s_e11c9d303ca03c::t_023d8defbbfd38 8,15,17-27,109-110,170-171,319-320
+  s_e11c9d303ca03c::t_246b61160a066a 5-7,16,28-30,46
+  s_e11c9d303ca03c::t_3d0e2b0b6f4f3d 10,12
+  s_e11c9d303ca03c::t_eddb7b9d1e38f2 45
+recipes/general_announcement_attachments.json
+  s_e11c9d303ca03c::t_33620e6b42d9b5 1-7
+scripts/build_notebooks.py
+  s_e11c9d303ca03c::t_5e6962f034b2ca 24,51
+  s_e11c9d303ca03c::t_61c1ce05ebd096 82,90-96,98-99
+  s_e11c9d303ca03c::t_7ed556be4aac31 20,55
+  s_e11c9d303ca03c::t_08fea2b18546fe 72-79,97,121-125,140-144
+  s_e11c9d303ca03c::t_76f41ea10ff856 128-129
+  s_e11c9d303ca03c::t_1f049c7b772bc7 1-10,14-19,21-23,25-28,34-49,52-54,56-57,80-81,101-111,118,127,130,132-134,136-138,146-148,151-157
+  s_e11c9d303ca03c::t_13deb8085033cc 12-13,58-71,83-89,100
+  s_e11c9d303ca03c::t_dd98a87222bd25 29-33,50
+  s_e11c9d303ca03c::t_cd1b71a44d2fd9 112-117,119-120,126,139,145
+  s_e11c9d303ca03c::t_57baeab7a1d85f 11,131,135,149-150
+recipes/new_announcement.md
+  s_e11c9d303ca03c::t_cd1b71a44d2fd9 1
+recipes/notebook/Kaggle-Qwen3_(4B)-Instruct.ipynb
+  s_e11c9d303ca03c::t_246b61160a066a 5-7,16,28-30,46
+  s_e11c9d303ca03c::t_023d8defbbfd38 8,15,17-27,109-110,170-171,319-320
+  s_e11c9d303ca03c::t_2ec5113a7c1ca9 9,11,13-14
+  s_e11c9d303ca03c::t_eddb7b9d1e38f2 45
+  s_e11c9d303ca03c::t_08a75fc6182d1d 1-4,31-44,47-108,111-169,172-318,321-439
+  s_e11c9d303ca03c::t_3d0e2b0b6f4f3d 10,12
+examples/sft/finetome/dataset_loader.py
+  s_e11c9d303ca03c::t_c646ada09ea9c6 1
+  s_e11c9d303ca03c::t_849c94fa9b1608 2-24
+recipes/Notebook_Template.ipynb
+  s_e11c9d303ca03c::t_81640d9b6e49c8 1-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "7c3ee07695e59b48eb88b9c7b13f24ef6be8670f",
+  "prompts": {},
+  "sessions": {
+    "s_e11c9d303ca03c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26407-b92d-7c60-b1e7-8cbba5e40251",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Boris <coolhzb@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_011cbdfbe9a121": 52,
+    "t_023d8defbbfd38": 68,
+    "t_03abace1f594bf": 50,
+    "t_03eda31a62dcab": 26,
+    "t_04d619a43b5ccd": 42,
+    "t_08a75fc6182d1d": 65,
+    "t_08fea2b18546fe": 68,
+    "t_0cec5a27f35459": 22,
+    "t_0db96dbce01beb": 18,
+    "t_0e47abe9469ded": 68,
+    "t_1297b48efd1c71": 46,
+    "t_12a4bc405a234c": 54,
+    "t_13deb8085033cc": 21,
+    "t_1bf7e64f8274bd": 55,
+    "t_1d7e3b8f622691": 31,
+    "t_1e5d8fc04e40bb": 71,
+    "t_1f049c7b772bc7": 20,
+    "t_21194a2022c2ea": 31,
+    "t_246b61160a066a": 67,
+    "t_25bdb9a457203b": 11,
+    "t_25e0c1e0e2aa5f": 44,
+    "t_26a47ff4562510": 24,
+    "t_2868d8b03f5945": 18,
+    "t_28fe65764f7a4b": 42,
+    "t_29021ae0273e1f": 66,
+    "t_2b93b21ef79c79": 46,
+    "t_2cc2b638d3f02e": 33,
+    "t_2e81e66856f60b": 51,
+    "t_2ec5113a7c1ca9": 72,
+    "t_31b341f3e95be2": 26,
+    "t_33620e6b42d9b5": 68,
+    "t_34f0f536f600f5": 33,
+    "t_34f802c60cc351": 30,
+    "t_38bef6738d6744": 20,
+    "t_3d0e2b0b6f4f3d": 71,
+    "t_3f3f024af05219": 37,
+    "t_404a9d66666189": 43,
+    "t_417dcf4b4c15d0": 20,
+    "t_448c133a015a87": 46,
+    "t_453d226df7281c": 38,
+    "t_49b933e0c4bc87": 72,
+    "t_4a70eba8bf5b4f": 34,
+    "t_4a9c6691172f7b": 47,
+    "t_4abf2bf558f1c7": 21,
+    "t_509211f749433c": 18,
+    "t_53541ceaf1a1c5": 54,
+    "t_565c5afa3bd6d0": 51,
+    "t_568c8e0587db3f": 48,
+    "t_57a797560fc025": 59,
+    "t_57baeab7a1d85f": 63,
+    "t_5bee319b9396c6": 6,
+    "t_5d3bafd4ff14a1": 20,
+    "t_5e6962f034b2ca": 44,
+    "t_61c1ce05ebd096": 67,
+    "t_62d6073841e6ab": 34,
+    "t_64c29d5b4d3ed1": 48,
+    "t_6babfd4ec8137b": 20,
+    "t_6ca9d7400a20a7": 52,
+    "t_6dec25301f0d0d": 33,
+    "t_6f04efe7f0e43c": 21,
+    "t_6f98382d484bd4": 70,
+    "t_76f41ea10ff856": 64,
+    "t_79a36559251d70": 39,
+    "t_7d660989b03fb5": 36,
+    "t_7e81fadea82921": 70,
+    "t_7ed556be4aac31": 20,
+    "t_8194d68042e561": 36,
+    "t_849c94fa9b1608": 18,
+    "t_8709a2d3a77687": 12,
+    "t_8814f15c26b2e1": 44,
+    "t_8a5a4bf79688e6": 21,
+    "t_8b243f23c459bd": 43,
+    "t_8d1d176771c38f": 50,
+    "t_9181e6982a792f": 20,
+    "t_924526163279ac": 47,
+    "t_97bec4fda107d3": 13,
+    "t_995d2afdcf8693": 43,
+    "t_9ad0261cf9d29e": 35,
+    "t_9c92425502f692": 5,
+    "t_a27f801ae88feb": 35,
+    "t_a7b0511a966532": 51,
+    "t_a89627ac1cd52d": 35,
+    "t_aa7626fbc42330": 20,
+    "t_ad7a700e221964": 44,
+    "t_ae9ba72ef2f4c5": 21,
+    "t_b45d96cd8c0db0": 30,
+    "t_bbc651ed5a9e8b": 25,
+    "t_bc63ef60d145dc": 53,
+    "t_bd5ae14feaf055": 24,
+    "t_bebf9f327e1de9": 51,
+    "t_bec14e0a13f4a2": 32,
+    "t_bfadc25985d5c4": 33,
+    "t_c646ada09ea9c6": 34,
+    "t_cbc8aed4a05b6e": 42,
+    "t_cd1b71a44d2fd9": 65,
+    "t_d2fbf311619de1": 9,
+    "t_dd98a87222bd25": 20,
+    "t_dfafc04568ff5d": 42,
+    "t_e1be8bc6020a5f": 59,
+    "t_e2e07ed5180795": 55,
+    "t_e5d3b5fa847159": 19,
+    "t_e7784a42a1ca57": 25,
+    "t_e9dd7e44843427": 46,
+    "t_eddb7b9d1e38f2": 66,
+    "t_f1b69447c3cd5a": 53,
+    "t_ff17de165f419d": 32
+  }
+}
