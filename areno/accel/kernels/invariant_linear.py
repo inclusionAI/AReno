@@ -35,8 +35,9 @@ def _linear(
 
 @triton.jit
 def _router(X, W, B, Y, N: tl.constexpr, K: tl.constexpr, BK: tl.constexpr, BIAS: tl.constexpr):
-    row = tl.program_id(1)
-    cols = tl.program_id(0) * 2 + tl.arange(0, 2)
+    # Packed batches can exceed CUDA's 65535-block grid.y limit.
+    row = tl.program_id(0)
+    cols = tl.program_id(1) * 2 + tl.arange(0, 2)
     k = tl.arange(0, BK)
     x = tl.load(X + row * K + k, k < K, 0)
     w = tl.load(W + cols[:, None] * K + k[None, :], (cols[:, None] < N) & (k[None, :] < K), 0)
@@ -74,7 +75,7 @@ class InvariantLinear(torch.autograd.Function):
             covered = 0
         tail = out.view(-1, w.shape[0])[covered:]
         if rows and x.dtype == torch.float32 and w.shape[0] <= 256 and w.shape[1] <= 4096:
-            _router[(triton.cdiv(w.shape[0], 2), rows)](
+            _router[(rows, triton.cdiv(w.shape[0], 2))](
                 flat,
                 w.contiguous(),
                 w if bias is None else bias,

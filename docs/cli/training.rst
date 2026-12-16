@@ -48,6 +48,17 @@ Inputs, dataset loader, the algorithm and run length, and device counts.
    ``--algo label_jev``. Uses the existing LM head without a scalar decision
    head. See :doc:`../concepts/jev`.
 
+``--algo rlcd``
+   Run two-stage `OpenJev-RLCD <https://arxiv.org/abs/2609.38850>`_ on CUDA.
+   Both stages sample rationales on-policy using the thinking template.
+   The first half of updates minimizes the candidate Brier score after each
+   rationale. The second half adds a leave-one-out policy gradient (weight
+   0.3) with a frozen stage-one KL anchor (0.04). ``--batch-size`` counts
+   questions. ``--mini-bs`` counts traces and must be a multiple of
+   ``--n-samples`` (at least two). Use temperature 1 without top-k or top-p
+   filtering. Allow space for the prompt, rationale and closing ``</think>``.
+   Serving with the direct JEV endpoint skips the reasoning used in training.
+
 ``--algo sgl-jev-dense``
    Train CUDA LM-label JEV with teacher cross-entropy and Brier supervision, plus
    a differentiable Capability proxy. Each question supplies

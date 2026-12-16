@@ -106,7 +106,9 @@ class CudaBackend(Backend):
     @classmethod
     def capabilities(cls) -> BackendCapabilities:
         return BackendCapabilities(
-            algorithms=frozenset({"sft", "dpo", "gspo", "grpo", "ppo", "jev", "label_jev", "sgl-jev-dense", "opd"}),
+            algorithms=frozenset(
+                {"sft", "dpo", "gspo", "grpo", "ppo", "jev", "label_jev", "sgl-jev-dense", "rlcd", "opd"}
+            ),
             model_roles=frozenset({"actor", "ref", "reward", "critic", "teacher"}),
             multimodal=True,
             distributed=True,
@@ -355,6 +357,7 @@ class CudaBackend(Backend):
             self._step_rollout_time_s = 0.0
         # Translate the public SamplingParams into the engine's native type.
         # Greedy decoding is implemented by forcing temperature to zero.
+        rollout_start = time.perf_counter()
         rollout = engine.generate_rollout(
             flat_prompts,
             prompt_features=flat_features,
@@ -365,6 +368,7 @@ class CudaBackend(Backend):
             decode_progress_interval_s=options["decode_progress_interval_s"],
             sampling_params=options["sampling_params"],
         )
+        self._step_rollout_time_s += time.perf_counter() - rollout_start
         # Repack the flat result into per-prompt groups of `n_samples`
         # completions so downstream code can iterate `for item, result`.
         sequences = [

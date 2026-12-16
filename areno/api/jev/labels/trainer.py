@@ -39,7 +39,7 @@ class LabelJevTrainer:
                 record = corpus_record(record)
             if "request" not in record or "targets" not in record:
                 raise ValueError(
-                    "--sgl-jev requires raw request/targets records; scalar-head candidate rows are not compatible"
+                    "label JEV requires raw request/targets records; scalar-head candidate rows are not compatible"
                 )
             for qid, question in record["request"]["questions"].items():
                 if qid in record["targets"]:
@@ -48,6 +48,28 @@ class LabelJevTrainer:
             raise ValueError("label JEV requires a nonempty question dataset")
         if config.data_start_index > len(self.questions):
             raise ValueError("data_start_index exceeds the question count")
+
+    def _prepare_batch(self, indices, tokenizer, step):
+        config = self.config
+        rows = []
+        for index in indices:
+            question = self.questions[index]
+            if isinstance(question, TrainSequence):
+                rows.append(question)
+            else:
+                state, prompt, target = question
+                rows.append(
+                    training_row(
+                        encode_question(state, prompt, tokenizer, target=target, max_seq_len=config.max_seq_len),
+                        temperature=config.label_temperature,
+                    )
+                )
+        for row in rows:
+            if isinstance(row.features, dict) and "label_jev" in row.features:
+                row.features["label_jev"]["bi_attn"] = config.bi_attn
+            elif config.bi_attn:
+                raise ValueError("bidirectional training rows require label_jev features")
+        return rows
 
     def fit(self):
         config = self.config
@@ -92,26 +114,8 @@ class LabelJevTrainer:
                     rng.shuffle(order)
                     first = config.data_start_index if epoch == 0 else 0
                     for start in range(first, len(order), config.batch_size):
-                        rows = []
-                        for index in order[start : start + config.batch_size]:
-                            question = self.questions[index]
-                            if isinstance(question, TrainSequence):
-                                rows.append(question)
-                            else:
-                                state, prompt, target = question
-                                rows.append(
-                                    training_row(
-                                        encode_question(
-                                            state, prompt, tokenizer, target=target, max_seq_len=config.max_seq_len
-                                        ),
-                                        temperature=config.label_temperature,
-                                    )
-                                )
-                        for row in rows:
-                            if isinstance(row.features, dict) and "label_jev" in row.features:
-                                row.features["label_jev"]["bi_attn"] = config.bi_attn
-                            elif config.bi_attn:
-                                raise ValueError("bidirectional training rows require label_jev features")
+                        indices = order[start : start + config.batch_size]
+                        rows = self._prepare_batch(indices, tokenizer, step)
                         result = self.instance.train(
                             rows,
                             self.loss_fn,

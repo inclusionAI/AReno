@@ -333,6 +333,18 @@ class ArenoEngine:
         # once. Keep allocation bounded by the configured capacity.
         max_cache_len = self._rollout_cache_len(prompts, max_new_tokens, rollout_max_cache_len)
         max_blocks_per_seq = ceil_div(max_cache_len, self.config.runtime.kv_block_size)
+        num_blocks = local_max_running_prompts * max_blocks_per_seq
+        if (
+            max_prompt_len is None
+            and len(prompts) <= max_running_prompts
+            and not getattr(self.config.runtime, "speculative_draft_tokens", 0)
+        ):
+            # A closed batch fits all slots. Reserve each row's full decode
+            # budget without padding every KV allocation to the longest row.
+            num_blocks = max(
+                sum(ceil_div(len(row) + max_new_tokens, self.config.runtime.kv_block_size) for row in shard)
+                for shard in prompts_by_dp
+            )
         # Blocking RPC: returns one result per rank after every prompt finishes
         # (or the cancel flag fires).
         results = self.cluster.call(
@@ -348,7 +360,7 @@ class ArenoEngine:
                 max_cache_len=max_cache_len,
                 max_blocks_per_seq=max_blocks_per_seq,
                 max_prefill_tokens=max_prefill_tokens,
-                num_blocks=local_max_running_prompts * max_blocks_per_seq,
+                num_blocks=num_blocks,
                 block_size=self.config.runtime.kv_block_size,
                 decode_progress_interval_s=decode_progress_interval_s,
                 cancel_flags=cancel_flags,

@@ -615,6 +615,27 @@ def test_blocking_rollout_submits_rows_beyond_running_capacity_as_worker_pending
     assert result.response_ids == [[11], [12], [13], [14]]
 
 
+def test_blocking_rollout_sizes_each_rows_kv_budget():
+    class Cluster:
+        def call(self, op, payload):
+            assert payload.max_running_seqs == 128
+            assert payload.max_blocks_per_seq == 4
+            assert payload.num_blocks == 64 * (1 + 4)
+            prompts = payload.prompts_by_dp[0]
+            return [
+                _build_rollout_from_rows(
+                    prompts, [[1]] * 128, ["stop"] * 128, [torch.tensor([-0.1])] * 128, metrics=None
+                )
+            ]
+
+    engine = object.__new__(ArenoEngine)
+    engine.cluster = Cluster()
+    engine.config = SimpleNamespace(
+        model=ModelConfig(), tp_size=1, dp_size=1, runtime=SimpleNamespace(kv_block_size=16)
+    )
+    engine.generate_rollout([[1], [2] * 42] * 64, max_new_tokens=8, max_running_prompts=128)
+
+
 def test_async_single_prompt_requests_round_robin_across_dp_ranks():
     """Independent serve requests should not all land on DP rank 0."""
 
