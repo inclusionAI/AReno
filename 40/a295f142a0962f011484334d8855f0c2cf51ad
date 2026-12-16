@@ -1,0 +1,66 @@
+recipes/notebook/Qwen3_(4B)-Instruct.ipynb
+  s_e11c9d303ca03c::t_eb17a63704df88 11-12
+  s_e11c9d303ca03c::t_7dfbb33c3f6780 8-10,15-16,40,168,182
+  s_e11c9d303ca03c::t_ad7156667efffe 18
+  s_e11c9d303ca03c::t_804c8ad5e3f90a 17,29-33,292
+  s_e11c9d303ca03c::t_8a633642476a94 39
+  s_e11c9d303ca03c::t_4549336950083c 41
+  s_e11c9d303ca03c::t_848ad921639335 167
+  s_e11c9d303ca03c::t_845457a8448bcc 169
+  s_e11c9d303ca03c::t_2048ffcef1c3b3 181
+  s_e11c9d303ca03c::t_f57157597bdaaf 183
+recipes/general_announcement.md
+  s_e11c9d303ca03c::t_9fa9e155fb94c8 1-3,8
+  s_e11c9d303ca03c::t_dc03e6843cf276 4-5
+scripts/build_notebooks.py
+  s_e11c9d303ca03c::t_77e30cad7136ac 7,9,74-85,126
+  s_e11c9d303ca03c::t_fa62cc8e2adc8e 86,128
+recipes/new_announcement.md
+  s_e11c9d303ca03c::t_77e30cad7136ac 1-5
+recipes/notebook/Kaggle-Qwen3_(4B)-Instruct.ipynb
+  s_e11c9d303ca03c::t_7dfbb33c3f6780 8-10,15
+  s_e11c9d303ca03c::t_eb17a63704df88 11-12
+  s_e11c9d303ca03c::t_804c8ad5e3f90a 17,27-31
+  s_e11c9d303ca03c::t_ad7156667efffe 18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "40a295f142a0962f011484334d8855f0c2cf51ad",
+  "prompts": {},
+  "sessions": {
+    "s_e11c9d303ca03c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26407-b92d-7c60-b1e7-8cbba5e40251",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Boris <coolhzb@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_07565f792edace": 6,
+    "t_0d90916bb1eadb": 75,
+    "t_0f09f53657caa2": 3,
+    "t_2ab88757e4f68b": 74,
+    "t_4c148f890b5eaa": 73,
+    "t_626be964231d45": 5,
+    "t_7286b0282027fd": 74,
+    "t_7340770b84554d": 5,
+    "t_77e30cad7136ac": 78,
+    "t_7d68cb088647ea": 7,
+    "t_7dfbb33c3f6780": 77,
+    "t_804c8ad5e3f90a": 78,
+    "t_9154b539f5ab12": 10,
+    "t_9ca264e1ba5604": 75,
+    "t_9f15b4c26d1b88": 4,
+    "t_9fa9e155fb94c8": 77,
+    "t_ad7156667efffe": 73,
+    "t_d5b33c040d6d1d": 7,
+    "t_dc03e6843cf276": 76,
+    "t_e1f48e050f6901": 73,
+    "t_e4dcbb5b873b5e": 9,
+    "t_eb17a63704df88": 76,
+    "t_fa62cc8e2adc8e": 73
+  }
+}
