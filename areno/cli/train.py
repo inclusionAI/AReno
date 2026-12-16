@@ -263,8 +263,8 @@ def _trainer_config_from_options(**options) -> TrainerConfig:
         if args.algo not in {"gspo", "jev", "label_jev"}:
             raise click.UsageError("--sgl-jev cannot be combined with another training algorithm")
         args.algo = "label_jev"
-    if getattr(args, "bi_attn", None) is not None and args.algo not in {"label_jev", "sgl-jev-dense"}:
-        raise click.UsageError("--bi-attn requires --sgl-jev, --algo label_jev, or --algo sgl-jev-dense")
+    if getattr(args, "bi_attn", None) is not None and args.algo not in {"label_jev", "sgl-jev-dense", "rlcd"}:
+        raise click.UsageError("--bi-attn requires a label JEV algorithm (label_jev, sgl-jev-dense, or rlcd)")
     if getattr(args, "dense_reward_weight", None) is not None and args.algo != "sgl-jev-dense":
         raise click.UsageError("--dense-reward-weight requires --algo sgl-jev-dense")
     backend = getattr(args, "backend", None)
@@ -273,6 +273,8 @@ def _trainer_config_from_options(**options) -> TrainerConfig:
 
         backend = default_backend_type().value
     args.backend = backend.lower()
+    if args.algo == "rlcd" and args.backend != "cuda":
+        raise click.UsageError("--algo rlcd currently requires CUDA")
     args.max_steps = getattr(args, "max_steps", None)
     args.head_lr = getattr(args, "head_lr", None)
     args.export_gguf_path = getattr(args, "export_gguf_path", None)
@@ -1275,6 +1277,13 @@ def _trainer_config_from_args(args) -> TrainerConfig:
             reference_mode=args.reference_mode,
             **runtime_options,
         )
+        if algorithm.name == "rlcd":
+            from areno.api.jev.labels.config import RLCDTrainerConfig
+
+            return RLCDTrainerConfig(
+                **{field.name: getattr(config, field.name) for field in fields(config)},
+                bi_attn=getattr(args, "bi_attn", None),
+            )
         if algorithm.name != "opd":
             return config
         return OPDTrainerConfig(

@@ -280,6 +280,18 @@ def label_jev_loss_fn(data_pack, logits):
     return label_loss(data_pack, logits)
 
 
+def rlcd_loss_fn(data_pack, logits):
+    from areno.api.jev.labels.loss import rlcd_loss_fn as label_loss
+
+    return label_loss(data_pack, logits)
+
+
+def _load_rlcd_trainer():
+    from areno.api.jev.labels.rlcd import RLCDTrainer
+
+    return RLCDTrainer
+
+
 def _load_label_jev_trainer() -> type:
     from areno.api.jev.labels.trainer import LabelJevTrainer
 
@@ -314,6 +326,15 @@ def _load_opd_trainer() -> type:
 
 
 def _register_builtin_algorithms() -> None:
+    register_algorithm(
+        AlgorithmSpec(
+            name="rlcd",
+            trainer_cls=_load_rlcd_trainer,
+            default_loss_fn=rlcd_loss_fn,
+            requires_rollout=True,
+            requires_reward=False,
+        )
+    )
     register_algorithm(
         AlgorithmSpec(
             name="sgl-jev-dense",

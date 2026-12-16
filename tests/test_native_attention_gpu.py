@@ -667,6 +667,16 @@ def test_native_head_scores_and_derivatives(dtype):
             torch.testing.assert_close(got, want, atol=0.005 if dtype == torch.bfloat16 else 1e-5, rtol=0.01)
 
 
+def test_native_router_large_packed_batch():
+    from areno.accel.kernels.invariant_linear import InvariantLinear
+
+    w = torch.randn(128, 1536, device="cuda", dtype=torch.float32)
+    x = torch.randn(82560, 1536, device="cuda", dtype=w.dtype)
+    actual = InvariantLinear.apply(x, w, None)
+    expected = torch.cat([InvariantLinear.apply(chunk, w, None) for chunk in x.split(32768)])
+    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+
+
 def test_native_projection_across_large_matrix_boundary():
     from areno.accel.kernels.invariant_linear import InvariantLinear
 

@@ -37,6 +37,7 @@ class TrainingManager:
     def __init__(self, worker):
         self.worker = worker
         self._recompute_plan_written = False
+        self._rlcd_reference = None
 
     def train(self, payload: TrainPayload) -> list[dict | None]:
         """Run all microbatches for one actor optimizer step."""
@@ -217,6 +218,20 @@ class TrainingManager:
                 self._recompute_plan_written = True
             if defer_lm_head:
                 model_kwargs["defer_lm_head"] = True
+            reinforce = data_pack.get("_label_questions", [{}])[0].get("rlcd_stage") == 2
+            if reinforce:
+                # Snapshot once, before the first stage-2 update. Frozen QLoRA
+                # base tensors are shared. functional_call restores the actor.
+                if self._rlcd_reference is None:
+                    self._rlcd_reference = {
+                        name: param.detach().clone()
+                        for name, param in train_model.named_parameters()
+                        if param.requires_grad
+                    }
+                with torch.no_grad(), routing_replay_context(train_meta):
+                    reference = torch.func.functional_call(train_model, self._rlcd_reference, (), model_kwargs)
+                    data_pack["_rlcd_reference"] = _rationale_logprobs(reference, train_model, data_pack)
+                    del reference
             report_training_event(
                 "forward_start", tokens=tokens.numel(), sequences=data_pack["train_cu_seqlens"].numel() - 1
             )
@@ -228,6 +243,8 @@ class TrainingManager:
 
                 hidden = gather_packed_hidden(out.hidden_states, train_meta)
                 hidden = hidden.reshape(-1, hidden.shape[-1])
+                if reinforce:
+                    data_pack["_rlcd_actions"] = _rationale_logprobs(out, train_model, data_pack)
                 count = len(data_pack["_label_questions"])
                 positions = data_pack["train_cu_seqlens"][1 : count + 1].long() - 1
                 logprobs = answer_logits(
@@ -545,3 +562,14 @@ def _actor_train_model(worker):
     if worker.config.model.model_type == "gemma4":
         return unwrap_model(worker.model)
     return worker.model
+
+
+def _rationale_logprobs(output, model, pack):
+    return packed_next_token_logprobs_from_hidden(
+        output.hidden_states,
+        pack["input_ids"].long(),
+        pack["train_cu_seqlens"],
+        model.lm_head,
+        logit_softcap=getattr(model, "final_logit_softcapping", None),
+        response_mask=pack["packed_response_mask"],
+    )

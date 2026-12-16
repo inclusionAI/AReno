@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from areno.api.config import MlxConfig
-from areno.api.trainer_config import TrainerConfig
+from areno.api.trainer_config import PolicyTrainerConfig, TrainerConfig
 
 DEFAULT_DENSE_REWARD_WEIGHT = 0.1
 
@@ -68,3 +68,36 @@ class DenseLabelJevTrainerConfig(LabelJevTrainerConfig):
         accumulation = self.gradient_accumulation_steps
         if accumulation is not None and accumulation * self.mini_bs < self.batch_size:
             raise ValueError("sgl-jev-dense requires one optimizer update per batch")
+
+
+@dataclass
+class RLCDTrainerConfig(PolicyTrainerConfig):
+    """On-policy JEV training with a causal rationale and a label readout."""
+
+    data_start_index: int = 0
+    bi_attn: bool | None = None
+    label_temperature: float = 1.0
+
+    @property
+    def max_seq_len(self):
+        return self.max_context_len or self.max_prompt_tokens + self.max_new_tokens + 1
+
+    def __post_init__(self):
+        from areno.api.jev.labels.attention import resolve_bi_attn
+
+        TrainerConfig.__post_init__(self)
+        root = self.lora.adapter_path if self.lora and self.lora.adapter_path else self.ckpt
+        self.bi_attn = resolve_bi_attn(root, self.bi_attn)
+        if self.bi_attn or self.backend != "cuda" or self.world_size != 1 or self.tp_size != 1:
+            raise ValueError("RLCD requires causal CUDA training with world_size=tp_size=1")
+        if not self.save_path or self.data_start_index != 0:
+            raise ValueError("RLCD needs a save path and a fresh two-stage schedule")
+        if self.n_samples < 2 or self.mini_bs % self.n_samples:
+            raise ValueError("RLCD needs at least two samples and --mini-bs divisible by --n-samples")
+        if self.greedy or self.temperature != 1 or self.top_p != 1 or self.top_k > 0:
+            raise ValueError("RLCD requires unfiltered on-policy sampling at temperature 1")
+        if self.seed is None:
+            self.seed = 17
+        if self.gradient_accumulation_steps is not None:
+            if self.gradient_accumulation_steps * self.mini_bs < self.batch_size * self.n_samples:
+                raise ValueError("RLCD requires one optimizer update for the entire rollout batch")
