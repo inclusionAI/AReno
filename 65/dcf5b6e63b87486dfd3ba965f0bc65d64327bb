@@ -1,0 +1,33 @@
+areno/api/algorithms.py
+  s_454ea8929395ff::t_b4f1b9f193f031 283-288,323-330
+areno/api/backend/cuda/backend.py
+  s_454ea8929395ff::t_437eb9bbd5de35 109-111
+areno/api/jev/labels/loss.py
+  s_454ea8929395ff::t_0a059e1e8eca1d 1,26,43-51,54-56,60-78
+areno/api/jev/labels/trainer.py
+  s_454ea8929395ff::t_2059c6723d33d5 42
+areno/cli/train.py
+  s_454ea8929395ff::t_bd29d76b855e9d 266-267,276-277,1101,1163
+docs/cli/training.rst
+  s_454ea8929395ff::t_eefe309dd5277e 51-59
+tests/test_algorithms_cpu.py
+  s_454ea8929395ff::t_46b8b960e2f365 27
+tests/test_rlcd_cpu.py
+  s_454ea8929395ff::t_8b0f34dad61ac0 1-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "65dcf5b6e63b87486dfd3ba965f0bc65d64327bb",
+  "prompts": {},
+  "sessions": {
+    "s_454ea8929395ff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f0c-b551-7e60-beed-9a2e943879f5",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

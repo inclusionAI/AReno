@@ -1,0 +1,54 @@
+.agents/skills/areno-gpu-training-report/assets/report-template.ipynb
+  s_27f1d69beb53d5::t_ce4cc272da61bd 8,10,12-13,17-24,27,32-35,51-54,57,78,82-83,88-95,107,111-112,123,135
+  s_27f1d69beb53d5::t_b3fd0263e9ae2e 1-7,9,71-77,79-81,84,98,100-106,108-110,116-122,124,128-134,138,140-144,146-149,160-164
+  s_27f1d69beb53d5::t_538fffcc5d90f3 36-40,47-50,59-67
+  s_27f1d69beb53d5::t_f570ca838f0c97 11,14-16,25-26,28-31,41-46,55-56,58,68-70,85-87,96-97,99,113-115,125-127,136-137,139
+  s_27f1d69beb53d5::t_d2ce22292dca3f 145,150-159
+.agents/skills/areno-gpu-training-report/scripts/report.py
+  s_27f1d69beb53d5::t_2df0b7a40ac5f9 99,105-111,113-114,118-119,129-133,135-136,192-199
+  s_27f1d69beb53d5::t_b3fd0263e9ae2e 22,96-97,116,137,161,200
+  s_27f1d69beb53d5::t_2d421e36508906 122-123,138-139
+  s_27f1d69beb53d5::t_0de5f7d5d75b01 112,126,134,165,181,187-191
+  s_27f1d69beb53d5::t_7ec897cd273ac0 115
+.agents/skills/areno-gpu-training-report/references/remote-workflow.md
+  s_27f1d69beb53d5::t_686dfd981eeab7 6,37
+.agents/skills/areno-gpu-training-report/references/notebook.md
+  s_27f1d69beb53d5::t_686dfd981eeab7 3,24,26,40
+  s_27f1d69beb53d5::t_2d421e36508906 28,38
+  s_27f1d69beb53d5::t_01cd3266bcba72 4,21-23,25,27,29-33
+  s_27f1d69beb53d5::t_8a9aa58167da3b 39
+.agents/skills/areno-gpu-training-report/assets/demo-report.ipynb
+  s_27f1d69beb53d5::t_9117e1e1c28c66 10-12,22,38,42,119,136,140-141,144,146-153,155-156
+  s_27f1d69beb53d5::t_538fffcc5d90f3 1-7,9,21,23-31,33-37,43-51,53-57,61-69,71-73,80-88,90-93,97-111,113-115,124,127-134,143,145,157-164,176,179-183,185-191,195-201,203-211,213,215-219,221-224,235-239
+  s_27f1d69beb53d5::t_f570ca838f0c97 8,13-20,32,39-41,52,58-60,70,74-79,89,94-96,112,116-118,120-123,125-126,135,137-139,142,154,165-175,177-178,184,192-194,202,212,214
+  s_27f1d69beb53d5::t_a5e7e3a9945b60 220,225-234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "537c771262b7b268df9820eba5c3a48e27fecdaf",
+  "prompts": {},
+  "sessions": {
+    "s_27f1d69beb53d5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25476-64e2-7e11-bff8-3e93e3569a9f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01cd3266bcba72": 16,
+    "t_0de5f7d5d75b01": 20,
+    "t_2d421e36508906": 23,
+    "t_2df0b7a40ac5f9": 16,
+    "t_538fffcc5d90f3": 20,
+    "t_686dfd981eeab7": 20,
+    "t_9117e1e1c28c66": 23,
+    "t_b3fd0263e9ae2e": 14,
+    "t_c7ab8357accb1c": 12,
+    "t_ce4cc272da61bd": 16,
+    "t_f570ca838f0c97": 23
+  }
+}
