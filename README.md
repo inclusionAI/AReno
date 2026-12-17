@@ -58,17 +58,45 @@ Before running a workload, [setup](.agents/skills/areno-setup/SKILL.md) checks t
 
 ## Installation
 
+Use Python 3.10 or later. Choose one installation method below.
+
+- **[CUDA](docs/getting-started/installation.rst#install-cuda-areno)** — On Linux or WSL2, install the CUDA toolkit, CUDA-enabled PyTorch 2.6 or later, and `psutil`.
+- **[Ascend NPU](docs/concepts/npu.rst#installation)** — Set up CANN and compatible versions of PyTorch and `torch_npu`.
+- **Apple Silicon** — Use native arm64 Python for MLX and omit `--no-build-isolation`.
+
+For CUDA and Ascend, install `setuptools>=69` and `wheel` first. The commands below use `--no-build-isolation` so native extensions build against the PyTorch packages in your active environment.
+
+### Python Package
+
+Install the latest release from [PyPI](https://pypi.org/project/areno/).
+
+```bash
+pip install areno --no-build-isolation
+```
+
+On Apple Silicon, run `pip install areno`.
+
 ### From source
 
-You can install AReno from source on your operating system:
+Install the latest changes from the `main` branch before the next release.
+
+```bash
+pip install git+https://github.com/inclusionAI/AReno.git --no-build-isolation
+```
+
+On Apple Silicon, run `pip install git+https://github.com/inclusionAI/AReno.git`.
+
+### Repository
+
+Clone the repository and install AReno in editable mode to run the [Quick Start](#quick-start) examples or work on the code.
 
 ```bash
 git clone https://github.com/inclusionAI/AReno.git
 cd AReno
-bash scripts/install.sh
+pip install -e . --no-build-isolation
 ```
 
-AReno supports Linux (x86_64 or aarch64) with NVIDIA GPU, and Apple Silicon macOS through MLX. Windows users can use WSL2 for the CUDA path.
+On Apple Silicon, use `pip install -e .` for the last step.
 
 ### Docker
 
@@ -194,14 +222,9 @@ See the documentation for the full `Trainer` API.
 
 ## Development
 
-If you want to contribute to AReno or customize it for your own needs, read the [contribution guide](CONTRIBUTING.md) and make a development install:
+Read the [contribution guide](CONTRIBUTING.md) and complete the [editable install](#repository). From the repository root, set up the pre-commit hooks.
 
 ```bash
-git clone https://github.com/inclusionAI/AReno.git
-cd AReno
-bash scripts/install.sh
-
-# Set up pre-commit hooks (formatting, linting, commit message checks)
 pip install pre-commit
 pre-commit install --install-hooks
 ```
