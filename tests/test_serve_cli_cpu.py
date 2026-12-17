@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
 import torch
+import uvicorn
+from click.testing import CliRunner
 
 from areno.adapters import LoraConfig
 from areno.api.tokenizer import configure_chat_template_enable_thinking
 from areno.api.tool_call_parser import QwenToolCallParser
+from areno.cli import dashboard_registry
 from areno.cli import serve as serve_mod
 from areno.engine.config import ModelConfig
 
@@ -249,6 +253,127 @@ def test_serve_default_model_hub_is_modelscope():
     option = next(param for param in serve_mod.serve_command.params if param.name == "model_hub")
 
     assert option.default == "modelscope"
+
+
+@pytest.mark.parametrize("failure", [None, "rollout", "position_limit"])
+def test_serve_run_once_uses_chat_rollout_and_releases_engine(monkeypatch, tmp_path, failure):
+    events = []
+    (tmp_path / "adapter_config.json").write_text(
+        json.dumps({"peft_type": "LORA", "r": 32, "lora_alpha": 32, "target_modules": ["q_proj"]}),
+        encoding="utf-8",
+    )
+
+    class Tokenizer(_ToolAwareTokenizer):
+        eos_token_id = 9
+
+        def decode(self, token_ids, *, skip_special_tokens=False):
+            assert token_ids == [2, 3]
+            return "13, 21"
+
+    class FakeEngine:
+        config = SimpleNamespace(model=SimpleNamespace(max_position_embeddings=1024, learned_position_embeddings=True))
+
+        @classmethod
+        def from_pretrained(cls, model_path, **kwargs):
+            assert model_path == "resolved/model"
+            assert kwargs["base_model_name_or_path"] == "org/model"
+            assert kwargs["lora_config"].adapter_path == str(tmp_path)
+            assert kwargs["lora_config"].rank == 32
+            return cls()
+
+        async def begin_rollout_session_async(self):
+            events.append("begin")
+
+        async def generate_rollout_async(self, prompts, *, sampling_params, **kwargs):
+            events.append("generate")
+            assert prompts == [[1]]
+            assert kwargs["max_new_tokens"] == 1000
+            assert sampling_params.temperature == 0.7
+            assert sampling_params.top_p == 0.8
+            assert sampling_params.top_k == 20
+            if failure == "rollout":
+                raise RuntimeError("rollout failed")
+            return SimpleNamespace(response_ids=[[2, 3]], finish_reason=["stop"])
+
+        async def end_rollout_session_async(self):
+            events.append("end")
+
+        def close(self):
+            events.append("close")
+
+    def unexpected_http_service(*args, **kwargs):
+        pytest.fail("--run-once must not start or register an HTTP server")
+
+    tokenizer = Tokenizer()
+    monkeypatch.setattr(serve_mod, "load_tokenizer", lambda path: tokenizer)
+    monkeypatch.setattr(serve_mod, "resolve_model_ref", lambda path, *, model_hub: "resolved/model")
+    monkeypatch.setattr(serve_mod, "ArenoEngine", FakeEngine)
+    stats = SimpleNamespace(
+        record_serving_request=lambda: events.append("record"),
+        close=lambda: events.append("close_stats"),
+    )
+    monkeypatch.setattr(serve_mod, "start_usage_stats", lambda *args, **kwargs: stats)
+    monkeypatch.setattr(uvicorn, "run", unexpected_http_service)
+    monkeypatch.setattr(dashboard_registry, "register_dashboard_job", unexpected_http_service)
+
+    result = CliRunner().invoke(
+        serve_mod.serve_command,
+        [
+            "--run-once",
+            "--prompt",
+            "Continue the sequence: 1, 1, 2, 3, 5, 8,",
+            "--model-path",
+            "org/model",
+            "--attn-backend",
+            "native",
+            "--lora-adapter-path",
+            str(tmp_path),
+            "--default-max-tokens",
+            "1024" if failure == "position_limit" else "1000",
+            "--temperature",
+            "0.7",
+            "--top-p",
+            "0.8",
+            "--top-k",
+            "20",
+        ],
+    )
+
+    assert tokenizer.calls[0][0] == [{"role": "user", "content": "Continue the sequence: 1, 1, 2, 3, 5, 8,"}]
+    if failure == "position_limit":
+        assert events == ["begin", "end", "close", "close_stats"], result.exception
+        assert result.exit_code == 1
+        assert "1024-token position table" in str(result.exception)
+    elif failure == "rollout":
+        assert events == ["begin", "generate", "end", "close", "close_stats"], result.exception
+        assert result.exit_code == 1
+        assert str(result.exception) == "rollout failed"
+    else:
+        assert events == ["begin", "generate", "record", "end", "close", "close_stats"], result.exception
+        assert result.exit_code == 0, result.exception
+        assert result.output == "13, 21\n"
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--run-once"], "requires a non-empty --prompt"),
+        (["--run-once", "--prompt", " "], "requires a non-empty --prompt"),
+        (["--prompt", "hi"], "require --run-once"),
+        (["--top-k", "20"], "require --run-once"),
+        (["--run-once", "--prompt", "hi", "--sgl-jev"], "cannot be combined with JEV options"),
+    ],
+)
+def test_serve_run_once_rejects_invalid_options_before_model_load(monkeypatch, args, message):
+    def unexpected_model_load(*args, **kwargs):
+        pytest.fail("CLI must validate --run-once options before resolving the model")
+
+    monkeypatch.setattr(serve_mod, "resolve_model_ref", unexpected_model_load)
+
+    result = CliRunner().invoke(serve_mod.serve_command, ["--model-path", "org/model", *args])
+
+    assert result.exit_code == 2
+    assert message in result.output
 
 
 def test_mlx_serve_runtime_receives_peft_lora_config(monkeypatch):

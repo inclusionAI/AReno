@@ -579,38 +579,9 @@ def create_app(
             raise HTTPException(status_code=400, detail="messages must be non-empty")
 
         try:
-            prompt, prompt_features = _encode_messages_with_features(
-                state.tokenizer,
-                state.processor,
-                request.messages,
-                tools=request.tools,
-            )
+            pending = _prepare_request(state, request)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        key = BatchKey(
-            max_new_tokens=int(request.max_completion_tokens or request.max_tokens or state.default_max_tokens),
-            temperature=float(request.temperature),
-            top_p=float(request.top_p),
-            top_k=int(request.top_k),
-            seed=request.seed,
-            stop_token_ids=state.stop_token_ids,
-            eos_token_id=state.eos_token_id,
-        )
-        if (
-            getattr(state.engine, "learned_position_embeddings", False)
-            and len(prompt) + key.max_new_tokens > state.max_model_len
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail=f"prompt and completion exceed the model's {state.max_model_len}-token position table",
-            )
-        pending = PendingRequest(
-            request=request,
-            prompt=prompt,
-            prompt_features=prompt_features,
-            key=key,
-            future=asyncio.get_running_loop().create_future(),
-        )
         if state.closing:
             raise HTTPException(status_code=503, detail="server is shutting down")
         task = asyncio.create_task(_run_request_task(app, pending))
@@ -694,6 +665,43 @@ def _check_serve_speculative(
             "--speculative-draft-tokens needs a checkpoint that ships MTP layers "
             f"(num_nextn_predict_layers=0 in {model_path})"
         )
+
+
+def _prepare_request(state: ServeState, request: ChatCompletionRequest) -> PendingRequest:
+    prompt, prompt_features = _encode_messages_with_features(
+        state.tokenizer, state.processor, request.messages, tools=request.tools
+    )
+    max_new_tokens = int(request.max_completion_tokens or request.max_tokens or state.default_max_tokens)
+    if (
+        getattr(state.engine, "learned_position_embeddings", False)
+        and len(prompt) + max_new_tokens > state.max_model_len
+    ):
+        raise ValueError(f"prompt and completion exceed the model's {state.max_model_len}-token position table")
+    return PendingRequest(
+        request=request,
+        prompt=prompt,
+        prompt_features=prompt_features,
+        key=BatchKey(
+            max_new_tokens=max_new_tokens,
+            temperature=float(request.temperature),
+            top_p=float(request.top_p),
+            top_k=int(request.top_k),
+            seed=request.seed,
+            stop_token_ids=state.stop_token_ids,
+            eos_token_id=state.eos_token_id,
+        ),
+        future=asyncio.get_running_loop().create_future(),
+    )
+
+
+async def _run_once(app: FastAPI, request: ChatCompletionRequest) -> str:
+    async with app.router.lifespan_context(app):
+        pending = _prepare_request(app.state.areno_serve, request)
+        response = await _run_request_rollout(app, pending)
+        assert response is not None
+        if app.state.usage_stats is not None:
+            app.state.usage_stats.record_serving_request()
+    return response.choices[0].message["content"]
 
 
 async def _run_request_task(app: FastAPI, item: PendingRequest) -> None:
@@ -1100,7 +1108,7 @@ def _normalize_stop(stop: str | list[str] | None) -> list[str]:
 @click.command(
     name="serve",
     context_settings={"help_option_names": ["-h", "--help"]},
-    help="Serve chat completions or typed JEV decisions with areno.",
+    help="Serve chat completions or typed JEV decisions, or generate one text reply.",
 )
 @click.option("--model-path", required=True, help="Local checkpoint/tokenizer path or remote model repo ID.")
 @click.option(
@@ -1119,6 +1127,11 @@ def _normalize_stop(stop: str | list[str] | None) -> list[str]:
 @click.option("--world-size", type=int, default=1, show_default=True, help="Total number of local worker ranks.")
 @click.option("--host", default="0.0.0.0", show_default=True, help="HTTP bind host.")
 @click.option("--port", type=int, default=8000, show_default=True, help="HTTP bind port.")
+@click.option("--run-once", is_flag=True, help="Generate one text reply, print it, and exit.")
+@click.option("--prompt", help="User message for --run-once.")
+@click.option("--temperature", type=click.FloatRange(min=0.0), help="Sampling temperature for --run-once.")
+@click.option("--top-p", type=click.FloatRange(0.0, 1.0), help="Nucleus sampling threshold for --run-once.")
+@click.option("--top-k", type=click.IntRange(min=-1), help="Top-k sampling cutoff for --run-once.")
 @click.option(
     "--max-running-prompts",
     type=int,
@@ -1192,6 +1205,11 @@ def serve_command(
     world_size: int,
     host: str,
     port: int,
+    run_once: bool,
+    prompt: str | None,
+    temperature: float | None,
+    top_p: float | None,
+    top_k: int | None,
     max_running_prompts: int,
     default_max_tokens: int,
     decode_progress_interval_s: float,
@@ -1209,8 +1227,21 @@ def serve_command(
     bi_attn: bool | None,
     q4: bool,
 ) -> None:
-    """Click entry point: build the app and hand it to uvicorn."""
-    import uvicorn
+    """Run one chat completion locally or start the HTTP server."""
+    sampling_options = {
+        key: value
+        for key, value in {"temperature": temperature, "top_p": top_p, "top_k": top_k}.items()
+        if value is not None
+    }
+    if run_once:
+        if prompt is None or not prompt.strip():
+            raise click.UsageError("--run-once requires a non-empty --prompt.")
+        if sgl_jev or decision_checkpoint is not None or bi_attn is not None:
+            raise click.UsageError("--run-once is for text chat and cannot be combined with JEV options.")
+        if default_max_tokens < 1:
+            raise click.BadParameter("must be at least 1", param_hint="--default-max-tokens")
+    elif prompt is not None or sampling_options:
+        raise click.UsageError("--prompt, --temperature, --top-p, and --top-k require --run-once.")
 
     if base_model_name_or_path is None:
         base_model_name_or_path = model_path
@@ -1224,26 +1255,27 @@ def serve_command(
             target_modules=tuple(item.strip() for item in lora_target_modules.split(",") if item.strip()),
             adapter_path=lora_adapter_path,
         )
-    from areno.cli.dashboard_registry import register_dashboard_job
+    if not run_once:
+        from areno.cli.dashboard_registry import register_dashboard_job
 
-    register_dashboard_job(
-        kind="serve",
-        name=f"serve {model_path}",
-        config={
-            "ckpt": model_path,
-            "model_hub": model_hub,
-            "tp_size": tp_size,
-            "world_size": world_size,
-            "host": host,
-            "port": port,
-            "max_running_prompts": max_running_prompts,
-            "default_max_tokens": default_max_tokens,
-            "eager_decode": eager_decode,
-            "attn_backend": attn_backend,
-            "speculative_draft_tokens": speculative_draft_tokens,
-        },
-        metrics_dir=None,
-    )
+        register_dashboard_job(
+            kind="serve",
+            name=f"serve {model_path}",
+            config={
+                "ckpt": model_path,
+                "model_hub": model_hub,
+                "tp_size": tp_size,
+                "world_size": world_size,
+                "host": host,
+                "port": port,
+                "max_running_prompts": max_running_prompts,
+                "default_max_tokens": default_max_tokens,
+                "eager_decode": eager_decode,
+                "attn_backend": attn_backend,
+                "speculative_draft_tokens": speculative_draft_tokens,
+            },
+            metrics_dir=None,
+        )
     app = create_app(
         backend_type=BackendType(backend.upper()) if backend else None,
         model_path=model_path,
@@ -1264,6 +1296,13 @@ def serve_command(
         mlx_quantize_bits=4 if q4 else None,
         mlx_quantize_group_size=64,
     )
+    if run_once:
+        request = ChatCompletionRequest(messages=[ChatMessage(role="user", content=prompt)], **sampling_options)
+        click.echo(asyncio.run(_run_once(app, request)))
+        return
+
+    import uvicorn
+
     uvicorn.run(app, host=host, port=port)
 
 
