@@ -23,9 +23,20 @@ CUDA; Apple Silicon selects MLX.
 areno serve
 -----------
 
-Serve chat completions.
+Serve chat completions or generate one text reply.
 
 Options:
+
+``--run-once``
+   Generate one text reply from ``--prompt``, print the reply, and exit.
+   This mode uses the serving runtime in the same process.
+
+``--prompt TEXT``
+   User message for ``--run-once``. AReno applies the model's chat template.
+
+``--temperature FLOAT``, ``--top-p FLOAT``, ``--top-k INTEGER``
+   Sampling options for ``--run-once``. Defaults are ``1.0``, ``1.0``, and
+   ``-1``, respectively.
 
 ``--sgl-jev``
    Serve SGLang-compatible typed decisions through the existing LM head on
@@ -63,8 +74,8 @@ Options:
    Maximum concurrent rollout prompts per request chunk. Default: ``16``.
 
 ``--default-max-tokens INTEGER``
-   Default max generated tokens when requests omit a token budget. Default:
-   ``1024``.
+   Max generated tokens in ``--run-once`` mode and the default for HTTP
+   requests that omit a token budget. Default: ``1024``.
 
 ``--decode-progress-interval-s FLOAT``
    Worker decode progress log interval. Default: ``0.0``.
@@ -101,6 +112,17 @@ Options:
 
 Examples
 --------
+
+Single reply
+~~~~~~~~~~~~
+
+.. code-block:: bash
+
+   areno serve --run-once \
+     --model-path /path/to/model \
+     --lora-adapter-path /path/to/adapter \
+     --prompt 'Continue the sequence: 1, 1, 2, 3, 5, 8,' \
+     --temperature 0.7 --top-p 0.8 --top-k 20
 
 Single-rank server
 ~~~~~~~~~~~~~~~~~~
