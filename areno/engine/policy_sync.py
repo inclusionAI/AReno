@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from itertools import groupby
 
 import torch
 import torch.distributed as dist
@@ -169,9 +171,31 @@ def assign_policy_owners(metadata: tuple[PolicyTensorMeta, ...], train_dp_size: 
     return tuple(owners)
 
 
+def _packed_policy_buckets(
+    layouts: Iterable[PolicyTensorLayout], capacity: int
+) -> Iterator[tuple[list[tuple[PolicyTensorLayout, int, int, int]], int]]:
+    """Yield (tensor layout, tensor offset, bucket start, bucket stop) spans."""
+    spans = []
+    used = 0
+    for layout in layouts:
+        offset = 0
+        remaining = layout.numel
+        while remaining:
+            count = min(remaining, capacity - used)
+            spans.append((layout, offset, used, used + count))
+            used += count
+            offset += count
+            remaining -= count
+            if used == capacity:
+                yield spans, used
+                spans, used = [], 0
+    if spans:
+        yield spans, used
+
+
 @torch.no_grad()
 def transfer_policy_weights(worker, payload: PolicySyncPayload) -> dict[str, object]:
-    """Publish or receive every canonical chunk through NCCL groups."""
+    """Publish or receive packed canonical chunks through NCCL groups."""
 
     ctx = get_tp_context()
     if not ctx.policy_publisher_groups:
@@ -189,24 +213,27 @@ def transfer_policy_weights(worker, payload: PolicySyncPayload) -> dict[str, obj
     published_by_dp = [0] * train_dp_size
     buffer = None
 
-    for meta, owner in zip(metadata, owners, strict=True):
+    # Keep the validated plan order. Adjacent tensors can share a collective
+    # only when they use the same publisher and reduction dtype.
+    plan_order = zip(metadata, owners, strict=True)
+    for (owner, dtype_name), entries in groupby(plan_order, key=lambda entry: (entry[1], entry[0].dtype)):
         if ctx.role == "train" and ctx.dp_rank != owner:
             continue
-        task = plan[meta.key]
-        layout: PolicyTensorLayout = task.policy_layout()
-        element_size = torch.empty((), dtype=layout.dtype).element_size()
+        dtype = getattr(torch, dtype_name)
+        element_size = torch.empty((), dtype=dtype).element_size()
         capacity = max(bucket_bytes // element_size, 1)
         publisher_group = ctx.policy_publisher_groups[owner]
         source_rank = ctx.policy_source_ranks[owner]
         bridge_rank = ctx.policy_bridge_ranks[owner]
         bridge_dp_rank = ctx.policy_bridge_dp_ranks[owner]
-        for offset in range(0, layout.numel, capacity):
-            count = min(capacity, layout.numel - offset)
-            if buffer is None or buffer.dtype != layout.dtype or buffer.device != ctx.device or buffer.numel() < count:
-                buffer = torch.empty(capacity, dtype=layout.dtype, device=ctx.device)
-            chunk = buffer[:count]
+        layouts = (plan[meta.key].policy_layout() for meta, _ in entries)
+        for spans, used in _packed_policy_buckets(layouts, capacity):
+            if buffer is None or buffer.dtype != dtype:
+                buffer = torch.empty(capacity, dtype=dtype, device=ctx.device)
+            chunk = buffer[:used]
             if ctx.role == "train":
-                layout.read_chunk(offset, chunk, include_replicated=ctx.global_rank == source_rank)
+                for layout, offset, start, stop in spans:
+                    layout.read_chunk(offset, chunk[start:stop], include_replicated=ctx.global_rank == source_rank)
                 if ctx.world_size > 1:
                     dist.reduce(chunk, dst=source_rank, group=ctx.group)
             if ctx.global_rank in (source_rank, bridge_rank):
@@ -223,8 +250,9 @@ def transfer_policy_weights(worker, payload: PolicySyncPayload) -> dict[str, obj
                 if ctx.dp_size > 1:
                     dp_source = ctx.partition_global_rank(bridge_dp_rank * ctx.world_size + ctx.rank)
                     dist.broadcast(chunk, src=dp_source, group=ctx.dp_group)
-                layout.write_chunk(offset, chunk)
-        published_by_dp[owner] += meta.nbytes
+                for layout, offset, start, stop in spans:
+                    layout.write_chunk(offset, chunk[start:stop])
+            published_by_dp[owner] += used * element_size
 
     if ctx.device.type == "cuda":
         torch.cuda.synchronize(ctx.device)
