@@ -123,3 +123,68 @@ def test_rlcd_rollout_precedes_each_train_step(tmp_path):
         assert sampled.prompt_mask[-2:] == [False, False]
         assert forced.tokens[-3:] == [25, 24, 33]
         assert forced.prompt_mask[-3:] == [False, False, True]
+
+
+def test_rlcd_reference_keeps_the_snapshot_lm_head(monkeypatch):
+    from types import SimpleNamespace
+
+    from areno.api.backend.cuda.training import make_train_pack
+    from areno.api.models import TrainSequence
+    from areno.engine.parallel import context
+    from areno.engine.training import TrainingManager
+
+    class Model(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.embed = torch.nn.Embedding(64, 32)
+            self.lm_head = torch.nn.Linear(32, 64, bias=False)
+
+        def forward(self, input_ids, **kwargs):
+            return SimpleNamespace(hidden_states=self.embed(input_ids))
+
+    # Other tests may leave a multi-rank context behind.
+    monkeypatch.setattr(context, "_TP_CONTEXT", context.TPContext(0, 1, torch.device("cpu"), None))
+    torch.manual_seed(0)
+    label = dict(ids=[1, 2], target=[1.0, 0.0], temperature=1.0, rlcd_stage=2, samples=2, group=0)
+    rows = [
+        TrainSequence(
+            tokens=torch.randint(3, 64, (12,)).tolist(),
+            prompt_mask=[True] * 4 + [False] * 8,
+            logprobs=[0.0] * 12,
+            features={"label_jev": label},
+        )
+        for _ in range(2)
+    ]
+    pack = make_train_pack(rows)
+    pack.pop("features")
+    pack["_label_questions"] = [label, label]
+    seen = []
+
+    def loss_fn(pack, logits):
+        seen.append((pack["_rlcd_reference"], pack["_rlcd_actions"].detach()))
+        return get_algorithm("rlcd").default_loss_fn(pack, logits)
+
+    model = Model()
+    worker = SimpleNamespace(
+        model=model,
+        device=torch.device("cpu"),
+        loss_fn=loss_fn,
+        optimizer=SimpleNamespace(lr=0.0, model_params=[]),
+        adapter_registry=None,
+        _global_step=0,
+        _train_state_ready=True,
+        config=SimpleNamespace(
+            runtime=SimpleNamespace(activation_checkpointing=False),
+            model=SimpleNamespace(model_type="qwen3"),
+            effective_sequence_parallel=False,
+        ),
+    )
+    manager = TrainingManager(worker)
+    manager._train_step([pack], allow_step=False, grad_scale=1)
+    with torch.no_grad():
+        model.lm_head.weight.add_(torch.randn_like(model.lm_head.weight))
+    manager._train_step([pack], allow_step=False, grad_scale=1)
+    (reference, actions), (reference_after, actions_after) = seen
+    # Only the actor moved: the snapshot taken before the update scores with its own LM head.
+    assert not torch.equal(actions_after, actions)
+    torch.testing.assert_close(reference_after, reference, rtol=0, atol=0)
