@@ -391,7 +391,7 @@ class ArenoEngine:
             os.getenv("ARENO_SHARE_PROMPT_KV", "0") != "1"
             or self.config.runtime.device_type != "cuda"
             or not torch.cuda.is_available()
-            or model.model_type != "qwen3"
+            or model.model_type not in {"qwen3", "llama", "olmo2"}
             or model.dtype != torch.bfloat16
             or self.config.tp_size != 1
             or self.config.dp_size != 1

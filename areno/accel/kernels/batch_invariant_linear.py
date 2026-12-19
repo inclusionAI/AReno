@@ -47,7 +47,7 @@ def _bf16_linear_kernel(
         accumulator += bias[None, :].to(tl.float32)
 
     tl.store(
-        output_ptr + rows[:, None] * N + cols[None, :],
+        output_ptr + rows[:, None].to(tl.int64) * N + cols[None, :],
         accumulator,
         mask=(rows[:, None] < M) & (cols[None, :] < N),
     )

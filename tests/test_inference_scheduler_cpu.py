@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 import areno.engine.inference as inference_mod
@@ -784,7 +785,8 @@ def test_blocking_rollout_submits_rows_beyond_running_capacity_as_worker_pending
     assert result.response_ids == [[11], [12], [13], [14]]
 
 
-def test_blocking_rollout_enables_shared_kv_only_for_supported_inputs(monkeypatch):
+@pytest.mark.parametrize("model_type", ["qwen3", "llama", "olmo2"])
+def test_blocking_rollout_enables_shared_kv_only_for_supported_inputs(monkeypatch, model_type):
     class ClusterStub:
         def __init__(self):
             self.payloads = []
@@ -809,7 +811,7 @@ def test_blocking_rollout_enables_shared_kv_only_for_supported_inputs(monkeypatc
     engine = object.__new__(ArenoEngine)
     engine.cluster = cluster
     engine.config = SimpleNamespace(
-        model=SimpleNamespace(model_type="qwen3", dtype=torch.bfloat16),
+        model=SimpleNamespace(model_type=model_type, dtype=torch.bfloat16),
         tp_size=1,
         dp_size=1,
         runtime=SimpleNamespace(device_type="cuda", kv_block_size=4),
@@ -846,6 +848,22 @@ def test_blocking_rollout_enables_shared_kv_only_for_supported_inputs(monkeypatc
 
     assert [payload.share_prompt_kv for payload in cluster.payloads] == [False, True, False, False]
     assert [payload.num_blocks for payload in cluster.payloads] == [4, 3, 2, 4]
+
+
+@pytest.mark.parametrize("model_type", ["qwen3_moe", "qwen3_5", "gemma4", "bailing"])
+def test_shared_prompt_kv_leaves_other_model_families_independent(monkeypatch, model_type):
+    monkeypatch.setenv("ARENO_SHARE_PROMPT_KV", "1")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    engine = object.__new__(ArenoEngine)
+    engine.config = SimpleNamespace(
+        model=SimpleNamespace(model_type=model_type, dtype=torch.bfloat16),
+        runtime=SimpleNamespace(device_type="cuda"),
+        tp_size=1,
+        dp_size=1,
+        lora=None,
+    )
+
+    assert not engine._can_share_prompt_kv([[1, 2], [1, 2]], None, max_prefill_tokens=4, max_running_seqs=2)
 
 
 def test_worker_shared_rollout_returns_complete_metrics_without_refill():
