@@ -17,6 +17,55 @@ from areno.engine.runtime.common import ceil_div, pad_rollout_rows
 from areno.engine.runtime.metadata import InferMeta
 
 
+def _prompt_groups(
+    prompts: list[list[int]],
+    *,
+    share_prompt_kv: bool,
+    max_running_seqs: int,
+) -> list[list[int]]:
+    """Return ordered prompt groups, leaving groups too large to admit independent."""
+
+    if not share_prompt_kv:
+        return [[seq_id] for seq_id in range(len(prompts))]
+    rows_by_prompt: dict[tuple[int, ...], list[int]] = {}
+    for seq_id, prompt in enumerate(prompts):
+        rows_by_prompt.setdefault(tuple(prompt), []).append(seq_id)
+    groups = sorted(rows_by_prompt.values(), key=lambda rows: rows[0])
+    result = []
+    for group in groups:
+        if len(group) <= max_running_seqs:
+            result.append(group)
+        else:
+            result.extend([[seq_id] for seq_id in group])
+    return result
+
+
+def estimate_shared_kv_blocks(
+    prompts: list[list[int]],
+    *,
+    max_new_tokens: int,
+    max_running_seqs: int,
+    kv_block_size: int,
+) -> int:
+    """Bound pages when completed siblings leave a partially active prompt group."""
+
+    groups = _prompt_groups(prompts, share_prompt_kv=True, max_running_seqs=max_running_seqs)
+    pages_by_capacity = [0] * (max_running_seqs + 1)
+    for group in groups:
+        prompt_len = len(prompts[group[0]])
+        shared_prompt_pages = prompt_len // kv_block_size
+        pages_per_sequence = ceil_div(prompt_len + max_new_tokens, kv_block_size) - shared_prompt_pages
+        previous_pages = pages_by_capacity.copy()
+        for active_rows in range(1, len(group) + 1):
+            group_pages = shared_prompt_pages + active_rows * pages_per_sequence
+            for capacity in range(active_rows, max_running_seqs + 1):
+                pages_by_capacity[capacity] = max(
+                    pages_by_capacity[capacity],
+                    previous_pages[capacity - active_rows] + group_pages,
+                )
+    return max(pages_by_capacity)
+
+
 class InferenceBatchState:
     """Mutable scheduler state for one rollout batch.
 
@@ -36,11 +85,14 @@ class InferenceBatchState:
         kv_block_size: int = 256,
         num_cache_blocks: int | None = None,
         prompt_features: list[dict | None] | None = None,
+        share_prompt_kv: bool = False,
+        collect_metrics: bool = False,
     ):
         """Create rollout state and reserve bookkeeping for paged KV blocks."""
 
         self.prompts = prompts
         self.prompt_features = _normalize_prompt_features(prompt_features, len(prompts))
+        self.share_prompt_kv = share_prompt_kv and not any(feature is not None for feature in self.prompt_features)
         self.generated = [[] for _ in prompts]
         self.logprobs = [[] for _ in prompts]
         self._routing_buffer: torch.Tensor | None = None
@@ -49,19 +101,38 @@ class InferenceBatchState:
         self.finished = [False for _ in prompts]
         self.finish_reason = ["" for _ in prompts]
         self.metrics: dict[str, float] = {}
+        self.collect_metrics = collect_metrics
         self.max_running_seqs = max_running_seqs or len(prompts)
         self._max_cache_len = max_cache_len or max(len(prompt) + max_new_tokens for prompt in prompts)
         self.max_prefill_tokens = max_prefill_tokens
         self.kv_block_size = kv_block_size
         self.max_blocks_per_seq = ceil_div(self.max_cache_len, kv_block_size)
         self.num_cache_blocks = num_cache_blocks or self.max_running_seqs * self.max_blocks_per_seq
-        self._pending_seq_id = 0
+        self._prefill_groups = _prompt_groups(
+            prompts,
+            share_prompt_kv=self.share_prompt_kv,
+            max_running_seqs=self.max_running_seqs,
+        )
+        self._pending_group_index = 0
         self._free_blocks = list(range(self.num_cache_blocks))
+        self._block_refcounts = [0] * self.num_cache_blocks
+        self._block_kinds = [""] * self.num_cache_blocks
+        self._live_blocks_by_kind = {"prompt_full": 0, "prompt_tail": 0, "response": 0}
         self._seq_to_blocks: dict[int, list[int]] = {}
         self._free_recurrent_slots = list(range(self.max_running_seqs))
         self._seq_to_recurrent_slot: dict[int, int] = {}
         self._prefill_cursor_by_seq: dict[int, int] = {}
         self._last_active_ids: list[int] = []
+        self.metrics["prefill_scheduled_tokens"] = 0.0
+        self.metrics["prefill_attention_tokens"] = 0.0
+        self.metrics["prefill_time_s"] = 0.0
+        self.metrics["decode_time_s"] = 0.0
+        self.metrics["shared_prompt_groups"] = 0.0
+        self.metrics["shared_prompt_tokens_avoided"] = 0.0
+        self.metrics["kv_cache_pages"] = float(self.num_cache_blocks)
+        for kind in self._live_blocks_by_kind:
+            self.metrics[f"kv_{kind}_peak_pages"] = 0.0
+        self._stage_timing_events: dict[str, list[tuple[object, object]]] = {"prefill": [], "decode": []}
 
     def append_prompts(self, prompts: list[list[int]], prompt_features: list[dict | None] | None = None) -> list[int]:
         """Append newly arrived prompts and return their row ids."""
@@ -75,6 +146,7 @@ class InferenceBatchState:
         self.logprobs.extend([] for _ in prompts)
         self.finished.extend(False for _ in prompts)
         self.finish_reason.extend("" for _ in prompts)
+        self._prefill_groups.extend([[seq_id] for seq_id in range(start, start + len(prompts))])
         return list(range(start, start + len(prompts)))
 
     @property
@@ -93,7 +165,44 @@ class InferenceBatchState:
     def has_pending_prompts(self) -> bool:
         """Whether there are prompts that have not fully entered decode."""
 
-        return self._pending_seq_id < len(self.prompts)
+        return self._pending_group_index < len(self._prefill_groups)
+
+    def _allocate_block(self, kind: str) -> int:
+        if not self._free_blocks:
+            raise RuntimeError("paged KV cache exhausted")
+        block_id = self._free_blocks.pop(0)
+        self._block_refcounts[block_id] = 1
+        self._block_kinds[block_id] = kind
+        self._live_blocks_by_kind[kind] += 1
+        metric = f"kv_{kind}_peak_pages"
+        self.metrics[metric] = max(self.metrics[metric], float(self._live_blocks_by_kind[kind]))
+        return block_id
+
+    def _retain_block(self, block_id: int) -> None:
+        if self._block_refcounts[block_id] < 1:
+            raise RuntimeError(f"cannot retain unowned KV block {block_id}")
+        self._block_refcounts[block_id] += 1
+
+    def _release_block(self, block_id: int) -> None:
+        refcount = self._block_refcounts[block_id]
+        if refcount < 1:
+            raise RuntimeError(f"cannot release unowned KV block {block_id}")
+        refcount -= 1
+        self._block_refcounts[block_id] = refcount
+        if refcount == 0:
+            kind = self._block_kinds[block_id]
+            self._live_blocks_by_kind[kind] -= 1
+            self._block_kinds[block_id] = ""
+            self._free_blocks.append(block_id)
+
+    def release_sequence(self, seq_id: int) -> int:
+        """Release one row's KV references and recurrent slot, returning the slot id."""
+
+        for block_id in self._seq_to_blocks.pop(seq_id, []):
+            self._release_block(block_id)
+        recurrent_slot = self._seq_to_recurrent_slot.pop(seq_id)
+        self._free_recurrent_slots.append(recurrent_slot)
+        return recurrent_slot
 
     def build_prefill_payload(self) -> dict | None:
         """Admit as many pending prompts as the block and token budgets allow.
@@ -102,7 +211,7 @@ class InferenceBatchState:
         include enough block metadata for the model to write each prompt token
         into its paged KV cache slot.
         """
-        if not self._free_blocks or self._pending_seq_id >= len(self.prompts):
+        if not self._free_blocks or not self.has_pending_prompts:
             return None
         # Packed prefill layout: `input_ids` and `position_ids` are flat 1-D
         # tensors of total tokens; `cu_seqlens` is the prefix sum boundary
@@ -124,28 +233,63 @@ class InferenceBatchState:
         recurrent_slots: list[int] = []
         active_ids: list[int] = []
         prefill_seq_ids: list[int] = []
+        duplicate_token_count = 0
 
-        while self._pending_seq_id < len(self.prompts):
-            seq_id = self._pending_seq_id
-            if seq_id not in self._seq_to_blocks and len(self._seq_to_blocks) >= self.max_running_seqs:
-                break
+        while self.has_pending_prompts:
+            group = self._prefill_groups[self._pending_group_index]
+            shared_group = self.share_prompt_kv and len(group) > 1
+            seq_id = group[0]
             prompt = self.prompts[seq_id]
             if len(prompt) + self.max_new_tokens > self.max_cache_len:
                 raise ValueError("request exceeds configured max_cache_len")
+            if shared_group and len(self._seq_to_blocks) + len(group) > self.max_running_seqs:
+                break
+            if (
+                not shared_group
+                and seq_id not in self._seq_to_blocks
+                and len(self._seq_to_blocks) >= self.max_running_seqs
+            ):
+                break
             cursor = self._prefill_cursor_by_seq.get(seq_id, 0)
-            remaining_budget = self.max_prefill_tokens - len(input_ids)
+            remaining_budget = self.max_prefill_tokens - len(input_ids) - duplicate_token_count
             if remaining_budget <= 0:
                 break
-            chunk_len = min(len(prompt) - cursor, remaining_budget)
+            if shared_group and len(prompt) * len(group) > remaining_budget:
+                if input_ids:
+                    break
+                raise RuntimeError("shared prompt exceeds the configured prefill token budget")
+            chunk_len = len(prompt) if shared_group else min(len(prompt) - cursor, remaining_budget)
             if chunk_len <= 0:
                 break
             blocks = self._seq_to_blocks.get(seq_id)
             if blocks is None:
-                blocks = []
-                self._seq_to_blocks[seq_id] = blocks
-                if not self._free_recurrent_slots:
-                    raise RuntimeError("recurrent state slots exhausted during prefill")
-                self._seq_to_recurrent_slot[seq_id] = self._free_recurrent_slots.pop(0)
+                if shared_group:
+                    prompt_blocks = ceil_div(len(prompt), self.kv_block_size)
+                    if prompt_blocks > len(self._free_blocks):
+                        if input_ids:
+                            break
+                        raise RuntimeError("paged KV cache exhausted while admitting a shared prompt")
+                    if len(self._free_recurrent_slots) < len(group):
+                        raise RuntimeError("recurrent state slots exhausted during shared prefill")
+                    shared_blocks = [
+                        self._allocate_block(
+                            "prompt_full" if index < len(prompt) // self.kv_block_size else "prompt_tail"
+                        )
+                        for index in range(prompt_blocks)
+                    ]
+                    for member in group:
+                        self._seq_to_blocks[member] = shared_blocks.copy()
+                        self._seq_to_recurrent_slot[member] = self._free_recurrent_slots.pop(0)
+                        if member != seq_id:
+                            for block_id in shared_blocks:
+                                self._retain_block(block_id)
+                    blocks = self._seq_to_blocks[seq_id]
+                else:
+                    blocks = []
+                    self._seq_to_blocks[seq_id] = blocks
+                    if not self._free_recurrent_slots:
+                        raise RuntimeError("recurrent state slots exhausted during prefill")
+                    self._seq_to_recurrent_slot[seq_id] = self._free_recurrent_slots.pop(0)
             required_blocks = ceil_div(cursor + chunk_len, self.kv_block_size)
             while len(blocks) < required_blocks:
                 if not self._free_blocks:
@@ -171,7 +315,8 @@ class InferenceBatchState:
                             prefill_seq_ids,
                         )
                     )
-                blocks.append(self._free_blocks.pop(0))
+                kind = "prompt_full" if len(blocks) < len(prompt) // self.kv_block_size else "prompt_tail"
+                blocks.append(self._allocate_block(kind))
             chunk = prompt[cursor : cursor + chunk_len]
             prefill_seq_ids.append(seq_id)
             input_ids.extend(chunk)
@@ -210,10 +355,14 @@ class InferenceBatchState:
             recurrent_slots.append(self._seq_to_recurrent_slot[seq_id])
             cursor += chunk_len
             if cursor >= len(prompt):
-                sample_indices.append(len(input_ids) - 1)
-                active_ids.append(seq_id)
+                sample_indices.extend([len(input_ids) - 1] * len(group))
+                active_ids.extend(group)
                 self._prefill_cursor_by_seq.pop(seq_id, None)
-                self._pending_seq_id += 1
+                self._pending_group_index += 1
+                if shared_group:
+                    self.metrics["shared_prompt_groups"] += 1.0
+                    self.metrics["shared_prompt_tokens_avoided"] += float(len(prompt) * (len(group) - 1))
+                    duplicate_token_count += len(prompt) * (len(group) - 1)
             else:
                 self._prefill_cursor_by_seq[seq_id] = cursor
                 break
@@ -256,6 +405,7 @@ class InferenceBatchState:
         prefill_seq_ids: list[int],
     ) -> dict:
         self._last_active_ids = active_ids
+        self.metrics["prefill_attention_tokens"] += float(len(input_ids))
         payload = {
             "mode": "prefill",
             "input_ids": torch.tensor(input_ids, dtype=torch.long),
@@ -276,6 +426,23 @@ class InferenceBatchState:
                 dtype=torch.int32,
             ),
         }
+        if self.share_prompt_kv and len(active_ids) > len(prefill_seq_ids):
+            payload["batch_invariant_prefill"] = True
+            groups_by_blocks: dict[tuple[int, ...], list[int]] = {}
+            for member in active_ids:
+                block_key = tuple(self._seq_to_blocks[member])
+                groups_by_blocks.setdefault(block_key, []).append(member)
+            payload["prefill_seq_groups"] = [
+                groups_by_blocks[tuple(self._seq_to_blocks[seq_id])] for seq_id in prefill_seq_ids
+            ]
+            payload["prefill_logits_indices"] = torch.tensor(
+                [cu_seqlens[index + 1] - 1 for index in range(len(prefill_seq_ids))], dtype=torch.long
+            )
+            payload["sample_logits_indices"] = torch.tensor(
+                [group_index for group_index, group in enumerate(payload["prefill_seq_groups"]) for _ in group],
+                dtype=torch.long,
+            )
+        self.metrics["prefill_scheduled_tokens"] += float(payload["input_ids"].numel())
         if any(feature_mask) or image_features or any(image_sequence_modes) or mrope_position_parts is not None:
             payload["features"] = _prefill_multimodal_features(
                 feature_mask,
@@ -285,20 +452,35 @@ class InferenceBatchState:
             )
         return payload
 
-    def ensure_decode_blocks(self, seq_ids: list[int], next_positions: list[int]) -> None:
-        """Allocate one decode KV block for rows whose next token starts a block."""
+    def block_table_for_sequences(self, seq_ids: list[int]) -> torch.Tensor:
+        """Build one padded decode block-table row per sequence."""
 
+        return torch.tensor(
+            [_pad_blocks(self._seq_to_blocks[seq_id], self.max_blocks_per_seq) for seq_id in seq_ids],
+            dtype=torch.int32,
+        )
+
+    def ensure_decode_blocks(self, seq_ids: list[int], next_positions: list[int]) -> list[tuple[int, int, int]]:
+        """Allocate decode pages and copy shared partial prompt tails before writes."""
+
+        copy_ops = []
         for seq_id, next_position in zip(seq_ids, next_positions, strict=True):
-            if next_position < 0 or next_position % self.kv_block_size != 0:
+            if next_position < 0:
                 continue
             blocks = self._seq_to_blocks.get(int(seq_id))
             if blocks is None:
                 continue
             required_blocks = next_position // self.kv_block_size + 1
+            block_index = required_blocks - 1
+            if block_index < len(blocks) and self._block_refcounts[blocks[block_index]] > 1:
+                source_block = blocks[block_index]
+                destination_block = self._allocate_block("prompt_tail")
+                blocks[block_index] = destination_block
+                self._release_block(source_block)
+                copy_ops.append((source_block, destination_block, next_position % self.kv_block_size))
             while len(blocks) < required_blocks:
-                if not self._free_blocks:
-                    raise RuntimeError("paged KV cache exhausted during decode")
-                blocks.append(self._free_blocks.pop(0))
+                blocks.append(self._allocate_block("response"))
+        return copy_ops
 
     def build_cache_reprefill_payload(
         self,
@@ -400,12 +582,16 @@ class InferenceBatchState:
             raise RuntimeError("prefill routing sequence metadata is misaligned")
         if int(routes.shape[0]) != int(cu_seqlens[-1]):
             raise RuntimeError("prefill routing token count does not match packed prefill tokens")
+        seq_groups = payload.get("prefill_seq_groups")
+        if seq_groups is not None and len(seq_groups) != len(seq_ids):
+            raise RuntimeError("prefill routing groups do not match packed prefill rows")
         for index, seq_id in enumerate(seq_ids):
             start, end = int(cu_seqlens[index]), int(cu_seqlens[index + 1])
             token_start = int(payload["position_ids"][start].item())
-            routing_buffer[int(seq_id), token_start : token_start + end - start].copy_(
-                routes[start:end].detach().to(dtype=torch.int16)
-            )
+            route_rows = seq_groups[index] if seq_groups is not None else [seq_id]
+            route_tokens = routes[start:end].detach().to(dtype=torch.int16)
+            for route_row in route_rows:
+                routing_buffer[int(route_row), token_start : token_start + end - start].copy_(route_tokens)
 
     def record_decode_routing(
         self,
@@ -688,6 +874,11 @@ def payload_to_infer_meta(payload: dict, device: torch.device) -> InferMeta:
             cache_block_ids=payload["cache_block_ids"].to(device, non_blocking=True),
             cache_block_offsets=payload["cache_block_offsets"].to(device, non_blocking=True),
             recurrent_slots=payload["recurrent_slots"].to(device, non_blocking=True),
+            prefill_logits_indices=(
+                payload["prefill_logits_indices"].to(device, non_blocking=True)
+                if "prefill_logits_indices" in payload
+                else None
+            ),
         )
     # Decode runs one token per active sequence and reads previously written
     # KV through the same `block_table`, with `cache_seqlens` giving how many
