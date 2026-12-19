@@ -43,3 +43,24 @@ def test_prefill_context_dispatches_to_batch_invariant_linear():
             actual = _areno_linear_forward(input_tensor, weight, bias)
 
     assert torch.equal(actual, expected)
+
+
+def test_large_vocab_output_uses_64_bit_offsets():
+    pytest.importorskip("triton")
+    from areno.accel.kernels.batch_invariant_linear import batch_invariant_linear
+
+    # The final row starts beyond the signed 32-bit element offset limit.
+    rows, output_features = 32769, 65536
+    output_bytes = rows * output_features * 2
+    if torch.cuda.mem_get_info()[0] < output_bytes + 1024**3:
+        pytest.skip("large-output indexing check requires 5 GiB of free CUDA memory")
+    input_tensor = torch.ones((rows, 1), device="cuda", dtype=torch.bfloat16)
+    input_tensor[-1] = 2
+    weight = torch.ones((output_features, 1), device="cuda", dtype=torch.bfloat16)
+
+    with torch.inference_mode():
+        output = batch_invariant_linear(input_tensor, weight)
+
+    assert torch.all(output[0] == 1)
+    assert torch.all(output[-2] == 1)
+    assert torch.all(output[-1] == 2)
