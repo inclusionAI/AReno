@@ -48,6 +48,7 @@ from areno.engine.parallel.context import get_tp_context
 from areno.engine.runtime.metadata import InferMeta, TrainMeta
 from areno.engine.runtime.recompute import checkpoint_layer
 from areno.engine.runtime.routing_replay import resolve_softmax_routes
+from areno.engine.shared_prompt_kv import SharedPromptKVCapability
 from areno.models._shared.dynamo_wrappers import (
     _areno_depthwise_causal_conv1d_silu_decode_no_compile,
     _areno_depthwise_causal_conv1d_silu_no_compile,
@@ -1350,15 +1351,18 @@ class Qwen35ForCausalLM(nn.Module):
 
         if not destinations:
             return
+        destination_slots = None
         for layer in self.layers:
             attention = layer.attention
             state_cache = getattr(attention, "state_cache", None)
             conv_cache = getattr(attention, "conv_cache", None)
             if state_cache is None or conv_cache is None or state_cache.numel() == 0:
                 continue
-            for destination in destinations:
-                state_cache[destination].copy_(state_cache[source])
-                conv_cache[destination].copy_(conv_cache[source])
+            if destination_slots is None:
+                destination_slots = torch.tensor(destinations, device=state_cache.device, dtype=torch.long)
+            for cache in (state_cache, conv_cache):
+                source_state = cache[source].unsqueeze(0).expand(len(destinations), *cache.shape[1:])
+                cache.index_copy_(0, destination_slots, source_state)
 
     def clear_kv_caches(self) -> None:
         for layer in self.layers:
@@ -1625,6 +1629,7 @@ def _mrope_section(rope: dict[str, Any]) -> tuple[int, int, int] | None:
 
 class Qwen35Adapter(ModelAdapter):
     name = "qwen3_5"
+    shared_prompt_kv = SharedPromptKVCapability()
 
     def match_hf_config(self, hf_config: dict[str, Any]) -> bool:
         architectures = set(hf_config.get("architectures") or [])
@@ -1701,6 +1706,7 @@ class Qwen35Adapter(ModelAdapter):
 
 class Qwen35VLAdapter(Qwen35Adapter):
     name = "qwen3_5_vl"
+    shared_prompt_kv = SharedPromptKVCapability(allow_prompt_features=True)
 
     def match_hf_config(self, hf_config: dict[str, Any]) -> bool:
         architectures = {str(item) for item in (hf_config.get("architectures") or [])}

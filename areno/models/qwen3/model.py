@@ -52,6 +52,7 @@ from areno.engine.parallel.context import get_tp_context
 from areno.engine.runtime.metadata import InferMeta, TrainMeta
 from areno.engine.runtime.recompute import checkpoint_layer, checkpoint_routed_moe_layer
 from areno.engine.runtime.routing_replay import resolve_softmax_routes
+from areno.engine.shared_prompt_kv import SharedPromptKVCapability
 from areno.models.base import CausalLMOutput, ModelAdapter
 from areno.models.qwen3.checkpoint import CHECKPOINT_SPEC, QWEN3_MOE_CHECKPOINT_SPEC
 
@@ -540,6 +541,7 @@ class Qwen3Adapter(ModelAdapter):
     """Adapter glue: HF config detection, build, and checkpoint I/O."""
 
     name = "qwen3"
+    shared_prompt_kv = SharedPromptKVCapability()
 
     def match_hf_config(self, hf_config: dict[str, Any]) -> bool:
         return str(hf_config.get("model_type", "")).lower() == "qwen3"

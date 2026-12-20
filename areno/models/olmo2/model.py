@@ -25,6 +25,7 @@ from areno.engine.layers.linear import batch_invariant_prefill_context, mark_ten
 from areno.engine.layers.norm import RMSNorm
 from areno.engine.parallel.context import get_tp_context
 from areno.engine.runtime.metadata import InferMeta, TrainMeta
+from areno.engine.shared_prompt_kv import SharedPromptKVCapability
 from areno.models.base import ModelAdapter
 from areno.models.olmo2.checkpoint import CHECKPOINT_SPEC
 from areno.models.olmo2.config import config_from_hf
@@ -136,6 +137,7 @@ class Olmo2Adapter(ModelAdapter):
     """Adapter for Hugging Face checkpoints with ``model_type == 'olmo2'``."""
 
     name = "olmo2"
+    shared_prompt_kv = SharedPromptKVCapability()
 
     def match_hf_config(self, hf_config: dict[str, Any]) -> bool:
         return str(hf_config.get("model_type", "")).lower() == "olmo2"

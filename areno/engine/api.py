@@ -55,6 +55,7 @@ from areno.engine.runtime.common import (
 )
 from areno.engine.runtime.decode_graph import ceil_div
 from areno.engine.runtime.rollout import _build_rollout_from_rows, _merge_dp_rollouts_in_input_order, _merge_rollouts
+from areno.engine.shared_prompt_kv import shared_prompt_kv_capability
 from areno.engine.worker import ArenoWorker
 from areno.models.registry import config_from_hf
 
@@ -392,7 +393,6 @@ class ArenoEngine:
             os.getenv("ARENO_SHARE_PROMPT_KV", "0") != "1"
             or self.config.runtime.device_type != "cuda"
             or not torch.cuda.is_available()
-            or model.model_type not in {"qwen3", "qwen3_5", "qwen3_5_vl", "llama", "olmo2"}
             or model.dtype != torch.bfloat16
             or self.config.tp_size != 1
             or self.config.dp_size != 1
@@ -401,10 +401,13 @@ class ArenoEngine:
             or sum(len(prompt) for prompt in prompts) > max_prefill_tokens
         ):
             return False
+        capability = shared_prompt_kv_capability(model)
+        if capability is None:
+            return False
         if (
-            model.model_type != "qwen3_5_vl"
-            and prompt_features is not None
+            prompt_features is not None
             and any(feature is not None for feature in prompt_features)
+            and not capability.allow_prompt_features
         ):
             return False
         previous = None

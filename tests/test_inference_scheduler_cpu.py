@@ -641,22 +641,27 @@ def test_qwen35_cache_page_copy_skips_recurrent_layers():
 def test_qwen35_recurrent_state_copy_is_independent_per_sibling():
     from areno.models.qwen3_5.model import Qwen35ForCausalLM
 
-    state_cache = torch.zeros(3, 2, 2, 2)
-    conv_cache = torch.zeros(3, 4, 3)
-    state_cache[0].fill_(1.0)
-    conv_cache[0].fill_(2.0)
+    state_cache = torch.zeros(5, 2, 2, 2)
+    conv_cache = torch.zeros(5, 4, 3, dtype=torch.bfloat16)
+    state_cache[3].fill_(1.0)
+    conv_cache[3].fill_(2.0)
     model = SimpleNamespace(
         layers=[SimpleNamespace(attention=SimpleNamespace(state_cache=state_cache, conv_cache=conv_cache))]
     )
 
-    Qwen35ForCausalLM.copy_recurrent_cache_slots(model, 0, [1, 2])
-    state_cache[0].fill_(9.0)
-    conv_cache[0].fill_(9.0)
+    Qwen35ForCausalLM.copy_recurrent_cache_slots(model, 3, [])
+    assert torch.count_nonzero(state_cache).item() == state_cache[3].numel()
+    assert torch.count_nonzero(conv_cache).item() == conv_cache[3].numel()
+    Qwen35ForCausalLM.copy_recurrent_cache_slots(model, 3, [4, 1])
+    state_cache[3].fill_(9.0)
+    conv_cache[3].fill_(9.0)
 
     assert torch.all(state_cache[1] == 1.0)
-    assert torch.all(state_cache[2] == 1.0)
+    assert torch.all(state_cache[4] == 1.0)
     assert torch.all(conv_cache[1] == 2.0)
-    assert torch.all(conv_cache[2] == 2.0)
+    assert torch.all(conv_cache[4] == 2.0)
+    assert torch.all(state_cache[[0, 2]] == 0)
+    assert torch.all(conv_cache[[0, 2]] == 0)
 
 
 def test_shared_prefill_copies_recurrent_state_to_each_sibling_slot():

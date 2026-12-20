@@ -21,6 +21,7 @@ from areno.engine.checkpoints.common import (
 )
 from areno.engine.config import ModelConfig, _parse_dtype
 from areno.engine.layers.rotary import RotaryEmbedding
+from areno.engine.shared_prompt_kv import SharedPromptKVCapability
 from areno.models.base import ModelAdapter
 from areno.models.llama.checkpoint import CHECKPOINT_SPEC
 from areno.models.qwen3.model import Qwen3ForCausalLM
@@ -55,6 +56,7 @@ class LlamaAdapter(ModelAdapter):
     """Adapter glue for standard Llama-style dense decoder checkpoints."""
 
     name = "llama"
+    shared_prompt_kv = SharedPromptKVCapability()
 
     def match_hf_config(self, hf_config: dict[str, Any]) -> bool:
         return str(hf_config.get("model_type", "")).lower() == "llama"
