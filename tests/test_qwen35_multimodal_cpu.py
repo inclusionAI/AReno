@@ -746,3 +746,94 @@ def test_prefill_multimodal_features_carries_mrope_positions():
 
     assert "image_token_mask" not in features
     assert torch.equal(features["mrope_position_ids"], mrope_positions)
+
+
+def test_qwen35_tied_embeddings_share_lm_head_weight():
+    from areno.models.qwen3_5.model import Qwen35Adapter
+
+    adapter = Qwen35Adapter()
+    hf_config = _qwen35_text_config()
+    hf_config["tie_word_embeddings"] = True
+    model = adapter.build(adapter.config_from_hf(hf_config))
+
+    assert model.lm_head.weight is model.embed_tokens.weight
+
+
+def test_qwen35_video_positions_follow_frame_timestamps_and_image_order():
+    from areno.api.multimodal import _qwen3_vl_mrope_positions
+
+    tokens = [1, 99, 99, 2, 98, 98, 3, 98, 98, 4]
+    features = {
+        "modality_token_ids": {"image": 99, "video": 98},
+        "image_grid_thw": torch.tensor([[1, 2, 4]]),
+        "video_grid_thw": torch.tensor([[2, 2, 4]]),
+    }
+    positions = _qwen3_vl_mrope_positions(tokens, features, 2)
+
+    assert positions.tolist() == [
+        [0, 1, 1, 3, 4, 4, 6, 7, 7, 9],
+        [0, 1, 1, 3, 4, 4, 6, 7, 7, 9],
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+    ]
+    with pytest.raises(ValueError, match="expanded image/video tokens"):
+        _qwen3_vl_mrope_positions([1, 98, 2], features, 2)
+
+
+def test_qwen35_native_processor_attaches_positions_before_cache_grouping():
+    from areno.api.multimodal import encode_processor_messages
+
+    class Qwen3VLProcessor:
+        image_token_id = 99
+        video_token_id = 98
+        image_processor = SimpleNamespace(merge_size=2)
+
+        def apply_chat_template(self, messages, **kwargs):
+            return {
+                "input_ids": torch.tensor([[1, 98, 98, 2, 98, 98, 3]]),
+                "pixel_values_videos": torch.zeros(16, 12),
+                "video_grid_thw": torch.tensor([[2, 2, 4]]),
+            }
+
+    tokens, features = encode_processor_messages(Qwen3VLProcessor(), [{"role": "user", "content": "describe"}])
+
+    assert len(tokens) == 7
+    assert features["mrope_position_ids"].shape == (3, 7)
+    assert features["mrope_position_ids"][:, -1].tolist() == [6, 6, 6]
+
+
+def test_qwen35_vl_projects_video_and_interleaved_media_in_token_order():
+    from areno.models.qwen3_5.model import Qwen35VLAdapter
+
+    adapter = Qwen35VLAdapter()
+    config = adapter.config_from_hf(
+        {
+            "model_type": "qwen3_5_vl",
+            "text_config": _qwen35_text_config(),
+            "vision_config": _qwen35_vision_config(),
+            "image_token_id": 99,
+            "video_token_id": 98,
+        }
+    )
+    model = adapter.build(config)
+    image = torch.ones(4, 12)
+    video = torch.zeros(8, 12)
+    image_grid = torch.tensor([[1, 2, 2]])
+    video_grid = torch.tensor([[2, 2, 2]])
+    features = {
+        "pixel_values": image,
+        "image_grid_thw": image_grid,
+        "pixel_values_videos": video,
+        "video_grid_thw": video_grid,
+        "modality_token_ids": {"image": 99, "video": 98},
+        "multimodal_token_ids": [98, 99, 98],
+    }
+
+    mixed = model._project_pixel_feature(features, torch.device("cpu"))
+    image_embeds = model.visual(image, image_grid)
+    video_embeds = model.visual(video, video_grid)
+
+    torch.testing.assert_close(mixed, torch.stack([video_embeds[0], image_embeds[0], video_embeds[1]]))
+    assert config.video_token_id == 98
+    video_only = dict(features)
+    del video_only["pixel_values"]
+    torch.testing.assert_close(model._project_pixel_feature(video_only, torch.device("cpu")), video_embeds)

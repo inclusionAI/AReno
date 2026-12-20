@@ -10,6 +10,8 @@ exposes to the user.
 
 from __future__ import annotations
 
+import hashlib
+
 import torch
 
 from areno.engine.data import RolloutOutput
@@ -17,19 +19,38 @@ from areno.engine.runtime.common import ceil_div, pad_rollout_rows
 from areno.engine.runtime.metadata import InferMeta
 
 
+def _prompt_feature_key(value: object) -> tuple:
+    """Identify processor contents, including positions and media order."""
+
+    if isinstance(value, torch.Tensor):
+        tensor = value.detach().cpu().contiguous()
+        digest = hashlib.sha256(tensor.reshape(-1).view(torch.uint8).numpy().tobytes()).digest()
+        return (str(tensor.dtype), tuple(tensor.shape), digest)
+    if isinstance(value, dict):
+        return ("dict", tuple((key, _prompt_feature_key(part)) for key, part in sorted(value.items())))
+    if isinstance(value, (list, tuple)):
+        return (type(value).__name__, tuple(_prompt_feature_key(part) for part in value))
+    if value is None or isinstance(value, (bool, int, float, str, bytes)):
+        return (type(value).__name__, value)
+    raise TypeError(f"unsupported prompt feature type {type(value).__name__}")
+
+
 def _prompt_groups(
     prompts: list[list[int]],
     *,
     share_prompt_kv: bool,
     max_running_seqs: int,
+    prompt_features: list[dict | None] | None = None,
 ) -> list[list[int]]:
     """Return ordered prompt groups, leaving groups too large to admit independent."""
 
     if not share_prompt_kv:
         return [[seq_id] for seq_id in range(len(prompts))]
-    rows_by_prompt: dict[tuple[int, ...], list[int]] = {}
+    rows_by_prompt: dict[tuple, list[int]] = {}
     for seq_id, prompt in enumerate(prompts):
-        rows_by_prompt.setdefault(tuple(prompt), []).append(seq_id)
+        features = prompt_features[seq_id] if prompt_features is not None else None
+        key = (tuple(prompt), _prompt_feature_key(features))
+        rows_by_prompt.setdefault(key, []).append(seq_id)
     groups = sorted(rows_by_prompt.values(), key=lambda rows: rows[0])
     result = []
     for group in groups:
@@ -46,10 +67,13 @@ def estimate_shared_kv_blocks(
     max_new_tokens: int,
     max_running_seqs: int,
     kv_block_size: int,
+    prompt_features: list[dict | None] | None = None,
 ) -> int:
     """Bound pages when completed siblings leave a partially active prompt group."""
 
-    groups = _prompt_groups(prompts, share_prompt_kv=True, max_running_seqs=max_running_seqs)
+    groups = _prompt_groups(
+        prompts, share_prompt_kv=True, max_running_seqs=max_running_seqs, prompt_features=prompt_features
+    )
     pages_by_capacity = [0] * (max_running_seqs + 1)
     for group in groups:
         prompt_len = len(prompts[group[0]])
@@ -92,7 +116,7 @@ class InferenceBatchState:
 
         self.prompts = prompts
         self.prompt_features = _normalize_prompt_features(prompt_features, len(prompts))
-        self.share_prompt_kv = share_prompt_kv and not any(feature is not None for feature in self.prompt_features)
+        self.share_prompt_kv = share_prompt_kv
         self.generated = [[] for _ in prompts]
         self.logprobs = [[] for _ in prompts]
         self._routing_buffer: torch.Tensor | None = None
@@ -112,6 +136,7 @@ class InferenceBatchState:
             prompts,
             share_prompt_kv=self.share_prompt_kv,
             max_running_seqs=self.max_running_seqs,
+            prompt_features=self.prompt_features,
         )
         self._pending_group_index = 0
         self._free_blocks = list(range(self.num_cache_blocks))
@@ -736,6 +761,7 @@ def _slice_prompt_image_features(
                 "multimodal_token_count": local_count,
                 "modality_token_offsets": modality_offsets,
                 "modality_token_counts": modality_counts,
+                "multimodal_token_ids": [token for token in chunk if token in modality_token_ids.values()],
                 "image_token_offset": start,
                 "image_token_count": local_count,
             }

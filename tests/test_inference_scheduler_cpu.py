@@ -10,7 +10,7 @@ import areno.engine.inference as inference_mod
 import areno.engine.worker as worker_mod
 from areno.engine.api import ArenoEngine, _merge_async_dp_rollouts
 from areno.engine.data import SamplingParams
-from areno.engine.data.rollout_state import InferenceBatchState, estimate_shared_kv_blocks
+from areno.engine.data.rollout_state import InferenceBatchState, _prompt_groups, estimate_shared_kv_blocks
 from areno.engine.inference import InferCacheSpec, InferenceManager
 from areno.engine.protocol import Command, Op, RolloutPayload
 from areno.engine.runtime.rollout import _build_rollout_from_rows
@@ -610,6 +610,80 @@ def test_qwen3_cache_page_copy_preserves_only_valid_tail_tokens():
         assert torch.all(layer.self_attn.v_cache[2, 2:] == -2.0)
 
 
+def test_qwen35_cache_page_copy_skips_recurrent_layers():
+    from areno.models.qwen3_5.model import Qwen35ForCausalLM
+
+    full_layer = SimpleNamespace(
+        attention=SimpleNamespace(
+            k_cache=torch.full((3, 4, 2), -1.0),
+            v_cache=torch.full((3, 4, 2), -2.0),
+        )
+    )
+    recurrent_layer = SimpleNamespace(
+        attention=SimpleNamespace(
+            state_cache=torch.zeros(3, 2, 2, 2),
+            conv_cache=torch.zeros(3, 4, 3),
+        )
+    )
+    full_layer.attention.k_cache[1, :2].fill_(3.0)
+    full_layer.attention.v_cache[1, :2].fill_(4.0)
+    model = SimpleNamespace(layers=[full_layer, recurrent_layer])
+
+    Qwen35ForCausalLM.copy_kv_cache_page(model, 1, 2, 2)
+
+    assert torch.equal(full_layer.attention.k_cache[2, :2], torch.full((2, 2), 3.0))
+    assert torch.equal(full_layer.attention.v_cache[2, :2], torch.full((2, 2), 4.0))
+    assert torch.all(full_layer.attention.k_cache[2, 2:] == -1.0)
+    assert torch.all(full_layer.attention.v_cache[2, 2:] == -2.0)
+    assert torch.all(recurrent_layer.attention.state_cache == 0)
+
+
+def test_qwen35_recurrent_state_copy_is_independent_per_sibling():
+    from areno.models.qwen3_5.model import Qwen35ForCausalLM
+
+    state_cache = torch.zeros(3, 2, 2, 2)
+    conv_cache = torch.zeros(3, 4, 3)
+    state_cache[0].fill_(1.0)
+    conv_cache[0].fill_(2.0)
+    model = SimpleNamespace(
+        layers=[SimpleNamespace(attention=SimpleNamespace(state_cache=state_cache, conv_cache=conv_cache))]
+    )
+
+    Qwen35ForCausalLM.copy_recurrent_cache_slots(model, 0, [1, 2])
+    state_cache[0].fill_(9.0)
+    conv_cache[0].fill_(9.0)
+
+    assert torch.all(state_cache[1] == 1.0)
+    assert torch.all(state_cache[2] == 1.0)
+    assert torch.all(conv_cache[1] == 2.0)
+    assert torch.all(conv_cache[2] == 2.0)
+
+
+def test_shared_prefill_copies_recurrent_state_to_each_sibling_slot():
+    calls = []
+
+    class ModelStub:
+        def copy_recurrent_cache_slots(self, source, destinations):
+            calls.append((source, destinations))
+
+    manager = _FakeInferenceManager()
+    manager.worker.model = ModelStub()
+    state = InferenceBatchState(
+        prompts=[[10, 11], [10, 11]],
+        max_new_tokens=1,
+        max_running_seqs=2,
+        max_cache_len=4,
+        kv_block_size=4,
+        num_cache_blocks=2,
+        share_prompt_kv=True,
+    )
+    raw = state.build_prefill_payload()
+    assert raw is not None
+    manager._copy_shared_recurrent_states(state, SimpleNamespace(raw=raw))
+
+    assert calls == [(0, [1])]
+
+
 def test_finished_row_resets_and_reuses_recurrent_slot():
     """Dense recurrent slots must be cleared before a later request reuses them."""
 
@@ -809,7 +883,7 @@ def test_blocking_rollout_submits_rows_beyond_running_capacity_as_worker_pending
     assert result.response_ids == [[11], [12], [13], [14]]
 
 
-@pytest.mark.parametrize("model_type", ["qwen3", "llama", "olmo2"])
+@pytest.mark.parametrize("model_type", ["qwen3", "qwen3_5", "qwen3_5_vl", "llama", "olmo2"])
 def test_blocking_rollout_enables_shared_kv_only_for_supported_inputs(monkeypatch, model_type):
     class ClusterStub:
         def __init__(self):
@@ -874,7 +948,7 @@ def test_blocking_rollout_enables_shared_kv_only_for_supported_inputs(monkeypatc
     assert [payload.num_blocks for payload in cluster.payloads] == [4, 3, 2, 4]
 
 
-@pytest.mark.parametrize("model_type", ["qwen3_moe", "qwen3_5", "gemma4", "bailing"])
+@pytest.mark.parametrize("model_type", ["qwen3_moe", "gemma4", "bailing"])
 def test_shared_prompt_kv_leaves_other_model_families_independent(monkeypatch, model_type):
     monkeypatch.setenv("ARENO_SHARE_PROMPT_KV", "1")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
@@ -1414,3 +1488,85 @@ def _rollout_command(request_id: int, prompts: list[list[int]], *, target: int, 
         block_size=4,
     )
     return Command(op=Op.INFER_ROLLOUT, payload=payload, request_id=request_id)
+
+
+@pytest.mark.parametrize("media_key", ["pixel_values", "pixel_values_videos"])
+def test_shared_multimodal_prompt_groups_use_content_positions_and_order(media_key):
+    prompt = [10, 99, 99, 11]
+    media = torch.arange(8, dtype=torch.bfloat16).view(2, 4)
+    positions = torch.arange(4).expand(3, -1).clone()
+    features = {media_key: media, "image_token_id": 99, "mrope_position_ids": positions}
+    same = {key: value.clone() if isinstance(value, torch.Tensor) else value for key, value in features.items()}
+    changed = dict(same, **{media_key: media.flip(0)})
+    moved = dict(same, mrope_position_ids=positions + 1)
+    prompts = [prompt] * 5
+    rows = [features, same, changed, moved, None]
+
+    groups = _prompt_groups(prompts, share_prompt_kv=True, max_running_seqs=5, prompt_features=rows)
+
+    assert groups == [[0, 1], [2], [3], [4]]
+    assert (
+        estimate_shared_kv_blocks(prompts, max_new_tokens=2, max_running_seqs=5, kv_block_size=4, prompt_features=rows)
+        == 9
+    )
+    state = InferenceBatchState(
+        prompts, 2, max_prefill_tokens=20, kv_block_size=4, prompt_features=rows, share_prompt_kv=True
+    )
+    raw = state.build_prefill_payload()
+    assert raw["prefill_seq_groups"] == groups
+    assert raw["input_ids"].numel() == 16
+    assert state._seq_to_blocks[0] == state._seq_to_blocks[1]
+    assert state._seq_to_blocks[0] != state._seq_to_blocks[2]
+    assert raw["features"]["mrope_position_ids"].shape == (3, 16)
+    for row in range(5):
+        state.release_sequence(row)
+    assert not any(state._block_refcounts)
+    assert sorted(state._free_recurrent_slots) == list(range(5))
+
+
+def test_qwen35_vl_engine_shares_equal_media_and_sizes_distinct_media_independently(monkeypatch):
+    monkeypatch.setenv("ARENO_SHARE_PROMPT_KV", "1")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    engine = object.__new__(ArenoEngine)
+    engine.config = SimpleNamespace(
+        model=SimpleNamespace(model_type="qwen3_5_vl", dtype=torch.bfloat16),
+        runtime=SimpleNamespace(device_type="cuda"),
+        tp_size=1,
+        dp_size=1,
+        lora=None,
+    )
+    prompts = [[1, 99, 2]] * 2
+    features = [{"pixel_values": torch.ones(2, 4)}, {"pixel_values": torch.ones(2, 4)}]
+    assert engine._can_share_prompt_kv(prompts, features, max_prefill_tokens=6, max_running_seqs=2)
+    features[1]["pixel_values"].zero_()
+    assert not engine._can_share_prompt_kv(prompts, features, max_prefill_tokens=6, max_running_seqs=2)
+    features[1] = {"unsupported": object()}
+    assert not engine._can_share_prompt_kv(prompts, features, max_prefill_tokens=6, max_running_seqs=2)
+
+
+def test_qwen35_shared_prefill_projects_only_prompt_end_logits():
+    from areno.engine.layers import linear as linear_module
+    from areno.engine.runtime.metadata import InferMeta
+    from areno.models.qwen3_5.model import Qwen35ForCausalLM
+
+    model = Qwen35ForCausalLM.__new__(Qwen35ForCausalLM)
+    torch.nn.Module.__init__(model)
+    model.config = SimpleNamespace(model_type="qwen3_5")
+    model.layers = torch.nn.ModuleList()
+    model.norm = torch.nn.Identity()
+    model.lm_head = torch.nn.Linear(4, 8, bias=False)
+    contexts = []
+    model.lm_head.register_forward_pre_hook(lambda *_: contexts.append(linear_module._BATCH_INVARIANT_PREFILL.get()))
+    hidden = torch.arange(24, dtype=torch.float32).view(1, 6, 4)
+    independent = model.forward_from_embeddings(hidden)
+    model.forward_from_embeddings(hidden, infer_meta=InferMeta(mode="prefill"))
+    shared = model.forward_from_embeddings(
+        hidden, infer_meta=InferMeta(mode="prefill", prefill_logits_indices=torch.tensor([2, 5]))
+    )
+
+    assert shared.logits_shard.shape == (1, 2, 8)
+    torch.testing.assert_close(shared.logits_shard, independent.logits_shard[:, [2, 5]])
+    assert torch.equal(shared.hidden_states, hidden)
+    model.forward_from_embeddings(hidden, infer_meta=InferMeta(mode="decode"))
+    assert contexts == [False, True, True, False]
+    assert not linear_module._BATCH_INVARIANT_PREFILL.get()

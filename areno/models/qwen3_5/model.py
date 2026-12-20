@@ -29,6 +29,7 @@ from areno.engine.layers.linear import (
     MergedColumnParallelLinear,
     RowParallelLinear,
     _shard_range,
+    batch_invariant_prefill_context,
     mark_tensor_parallel_parameter,
 )
 from areno.engine.layers.mlp import GatedMLP
@@ -740,10 +741,15 @@ def _image_token_mask_for_row(features: dict[str, Any], input_ids: torch.Tensor,
                 f"image_token_mask shape {tuple(mask.shape)} does not match input row shape {tuple(input_ids.shape)}"
             )
         return mask.to(device=input_ids.device, dtype=torch.bool)
-    image_token_id = features.get("image_token_id")
-    if image_token_id is None:
+    token_ids = dict(features.get("modality_token_ids") or {})
+    if features.get("image_token_id") is not None:
+        token_ids.setdefault("image", int(features["image_token_id"]))
+    if not token_ids:
         raise ValueError("Qwen3.5 multimodal features require image_token_mask or image_token_id")
-    return input_ids == int(image_token_id)
+    mask = torch.zeros_like(input_ids, dtype=torch.bool)
+    for token_id in token_ids.values():
+        mask |= input_ids == int(token_id)
+    return mask
 
 
 class Qwen35VisionPatchEmbed(nn.Module):
@@ -1147,6 +1153,8 @@ class Qwen35ForCausalLM(nn.Module):
         self.layers = nn.ModuleList([Qwen35DecoderLayer(config, i) for i in range(config.num_hidden_layers)])
         self.norm = RMSNorm(config.hidden_size, config.rms_norm_eps)
         self.lm_head = VocabParallelLMHead(config.hidden_size, config.vocab_size, dtype=config.dtype)
+        if config.tie_word_embeddings:
+            self.lm_head.weight = self.embed_tokens.weight
 
     def forward(
         self,
@@ -1184,7 +1192,15 @@ class Qwen35ForCausalLM(nn.Module):
         use_sequence_parallel = bool(train_meta is not None and train_meta.sequence_parallel)
         if use_sequence_parallel:
             hidden_states = scatter_to_sequence_parallel_region(hidden_states)
-        with sequence_parallel_region(use_sequence_parallel):
+        # GDN carries prefill rounding into every subsequent decode step. Keep
+        # dense prefill projections identical across independent and shared rows.
+        invariant_prefill = (
+            infer_meta is not None
+            and infer_meta.mode == "prefill"
+            and get_tp_context().world_size == 1
+            and self.config.model_type in {"qwen3_5", "qwen3_5_vl"}
+        )
+        with sequence_parallel_region(use_sequence_parallel), batch_invariant_prefill_context(invariant_prefill):
             for layer in self.layers:
                 if getattr(layer, "handles_activation_checkpointing", False):
                     hidden_states = layer(hidden_states, position_ids, train_meta, infer_meta)
@@ -1199,7 +1215,10 @@ class Qwen35ForCausalLM(nn.Module):
                         infer_meta=infer_meta,
                     )
             hidden_states = self.norm(hidden_states).to(dtype=hidden_states.dtype)
-            logits_shard = self.lm_head(hidden_states)
+            lm_head_hidden_states = hidden_states
+            if infer_meta is not None and infer_meta.prefill_logits_indices is not None:
+                lm_head_hidden_states = hidden_states.index_select(1, infer_meta.prefill_logits_indices)
+            logits_shard = self.lm_head(lm_head_hidden_states)
         return CausalLMOutput(logits_shard=logits_shard, hidden_states=hidden_states)
 
     @torch._dynamo.disable
@@ -1311,6 +1330,35 @@ class Qwen35ForCausalLM(nn.Module):
                 )
                 caches.append((k_cache, v_cache))
         return caches
+
+    @torch.no_grad()
+    def copy_kv_cache_page(self, source: int, destination: int, valid_tokens: int) -> None:
+        """Copy a shared full-attention KV page before a sibling writes to it."""
+
+        for layer in self.layers:
+            attention = layer.attention
+            k_cache = getattr(attention, "k_cache", None)
+            v_cache = getattr(attention, "v_cache", None)
+            if k_cache is None or v_cache is None or k_cache.numel() == 0:
+                continue
+            k_cache[destination, :valid_tokens].copy_(k_cache[source, :valid_tokens])
+            v_cache[destination, :valid_tokens].copy_(v_cache[source, :valid_tokens])
+
+    @torch.no_grad()
+    def copy_recurrent_cache_slots(self, source: int, destinations: list[int]) -> None:
+        """Clone one shared prompt's recurrent state into sibling-owned slots."""
+
+        if not destinations:
+            return
+        for layer in self.layers:
+            attention = layer.attention
+            state_cache = getattr(attention, "state_cache", None)
+            conv_cache = getattr(attention, "conv_cache", None)
+            if state_cache is None or conv_cache is None or state_cache.numel() == 0:
+                continue
+            for destination in destinations:
+                state_cache[destination].copy_(state_cache[source])
+                conv_cache[destination].copy_(conv_cache[source])
 
     def clear_kv_caches(self) -> None:
         for layer in self.layers:
@@ -1426,12 +1474,24 @@ class Qwen35VLForConditionalGeneration(nn.Module):
         infer_meta: InferMeta | None = None,
         features: dict[str, Any] | list[dict[str, Any] | None] | None = None,
     ) -> CausalLMOutput:
+        if (
+            train_meta is not None
+            and train_meta.packed
+            and isinstance(features, dict)
+            and any(row.get("pixel_values_videos") is not None for row in features.get("image_feature_rows", []))
+        ):
+            # Packed training supplies an image mask. Include video placeholders
+            # before inserting this model's image/video embeddings.
+            features = dict(features)
+            features["image_token_mask"] = features["image_token_mask"] | (
+                input_ids.reshape(-1) == self.config.video_token_id
+            )
         return self.language_model(
             input_ids,
             position_ids=position_ids,
             train_meta=train_meta,
             infer_meta=infer_meta,
-            features=self._project_pixel_values(features, input_ids.device, input_ids.shape[0]),
+            features=self._project_pixel_values(features, input_ids.device, input_ids.shape[0], input_ids=input_ids),
         )
 
     @torch._dynamo.disable
@@ -1440,17 +1500,26 @@ class Qwen35VLForConditionalGeneration(nn.Module):
         features: dict[str, Any] | list[dict[str, Any] | None] | None,
         device: torch.device,
         batch: int,
+        *,
+        input_ids: torch.Tensor | None = None,
     ) -> dict[str, Any] | list[dict[str, Any] | None] | None:
         if features is None:
             return None
         rows = _features_by_row(features, batch)
         projected: list[dict[str, Any] | None] = []
         changed = False
-        for row in rows:
+        for row_idx, row in enumerate(rows):
             if row is None:
                 projected.append(None)
                 continue
             row_features = dict(row)
+            if (
+                input_ids is not None
+                and row_features.get("pixel_values") is not None
+                and row_features.get("pixel_values_videos") is not None
+            ):
+                mask = _image_token_mask_for_row(row_features, input_ids[row_idx], row_idx)
+                row_features["multimodal_token_ids"] = input_ids[row_idx][mask]
             if _image_embeds_for_row(row_features, 0, self.config.dtype, device) is None:
                 image_embeds = self._project_image_feature_rows(row_features, device)
                 if image_embeds is not None:
@@ -1482,18 +1551,31 @@ class Qwen35VLForConditionalGeneration(nn.Module):
 
     @torch._dynamo.disable
     def _project_pixel_feature(self, row_features: dict[str, Any], device: torch.device) -> torch.Tensor | None:
-        if row_features.get("pixel_values") is None:
+        embeds_by_modality = {}
+        for modality, pixel_key in (("image", "pixel_values"), ("video", "pixel_values_videos")):
+            if row_features.get(pixel_key) is None:
+                continue
+            pixel_values = _tensor_feature(row_features, pixel_key, device, self.config.dtype)
+            grid = _tensor_feature(row_features, f"{modality}_grid_thw", device, torch.long)
+            embeds = self.visual(pixel_values, grid)
+            offset = int((row_features.get("modality_token_offsets") or {}).get(modality, 0))
+            count = (row_features.get("modality_token_counts") or {}).get(modality)
+            if modality == "image" and count is None:
+                offset = int(row_features.get("image_token_offset", 0) or 0)
+                count = row_features.get("image_token_count")
+            embeds_by_modality[modality] = (
+                embeds[offset : offset + int(count)] if count is not None else embeds[offset:]
+            )
+        if not embeds_by_modality:
             return None
-        pixel_values = _tensor_feature(row_features, "pixel_values", device, self.config.dtype)
-        image_grid_thw = _tensor_feature(row_features, "image_grid_thw", device, torch.long)
-        image_embeds = self.visual(pixel_values, image_grid_thw)
-        offset = int(row_features.get("image_token_offset", 0) or 0)
-        count = row_features.get("image_token_count")
-        if count is not None:
-            image_embeds = image_embeds[offset : offset + int(count)]
-        elif offset:
-            image_embeds = image_embeds[offset:]
-        return image_embeds
+        if len(embeds_by_modality) == 1:
+            return next(iter(embeds_by_modality.values()))
+        token_ids = row_features["modality_token_ids"]
+        visual_tokens = torch.as_tensor(row_features["multimodal_token_ids"], device=device)
+        result = torch.empty(visual_tokens.numel(), self.config.hidden_size, dtype=self.config.dtype, device=device)
+        for modality, embeds in embeds_by_modality.items():
+            result[visual_tokens == token_ids[modality]] = embeds
+        return result
 
     def __getattr__(self, name: str):
         if name != "language_model":
@@ -1644,6 +1726,8 @@ class Qwen35VLAdapter(Qwen35Adapter):
         config.vision_config = dict(hf_config.get("vision_config") or {})
         if hf_config.get("image_token_id") is not None:
             config.image_token_id = int(hf_config["image_token_id"])
+        if hf_config.get("video_token_id") is not None:
+            config.video_token_id = int(hf_config["video_token_id"])
         if hf_config.get("vision_start_token_id") is not None:
             config.vision_start_token_id = int(hf_config["vision_start_token_id"])
         if hf_config.get("vision_end_token_id") is not None:

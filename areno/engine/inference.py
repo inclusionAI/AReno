@@ -915,6 +915,7 @@ class InferenceManager:
             if new_rows.numel() == 0:
                 prefill_timer = self._start_stage_timer(state)
                 self._run_prefill_payload(prefill)
+                self._copy_shared_recurrent_states(state, prefill)
                 self._finish_stage_timer(state, "prefill", prefill_timer)
                 state.record_prefill_routing(prefill.raw, self._last_routing_capture)
                 if active_count > 0:
@@ -932,6 +933,7 @@ class InferenceManager:
                 continue
             prefill_timer = self._start_stage_timer(state)
             new_tokens, new_logprobs = self._infer_next_token_tensor(prefill)
+            self._copy_shared_recurrent_states(state, prefill)
             self._finish_stage_timer(state, "prefill", prefill_timer)
             state.record_prefill_routing(prefill.raw, self._last_routing_capture)
             break
@@ -1056,6 +1058,23 @@ class InferenceManager:
         ):
             self.model(**model_kwargs)
         self._last_routing_capture = captured_routing(infer_meta)
+
+    def _copy_shared_recurrent_states(self, state: InferenceBatchState, payload: PrefillPayload) -> None:
+        """Fork model-owned recurrent state after one shared prompt prefill."""
+
+        groups = payload.raw.get("prefill_seq_groups")
+        if not groups:
+            return
+        model = getattr(self.worker, "model", None)
+        copy_slots = getattr(model, "copy_recurrent_cache_slots", None)
+        if copy_slots is None:
+            return
+        for group in groups:
+            if len(group) < 2:
+                continue
+            source_slot = state._seq_to_recurrent_slot[int(group[0])]
+            destination_slots = [state._seq_to_recurrent_slot[int(seq_id)] for seq_id in group[1:]]
+            copy_slots(source_slot, destination_slots)
 
     def _mark_rollout_finished_rows(
         self,

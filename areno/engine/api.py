@@ -31,7 +31,7 @@ from areno.adapters.config import LoraConfig
 from areno.engine.checkpoints.io import resolve_model_path
 from areno.engine.config import EngineConfig, OptimizerConfig, RuntimeConfig
 from areno.engine.data import RolloutOutput, SamplingParams, TrainStats, to_cpu
-from areno.engine.data.rollout_state import estimate_shared_kv_blocks
+from areno.engine.data.rollout_state import _prompt_feature_key, estimate_shared_kv_blocks
 from areno.engine.modeling import canonical_model_path
 from areno.engine.protocol import (
     EnsureRolesPayload,
@@ -339,6 +339,7 @@ class ArenoEngine:
                 max_new_tokens=max_new_tokens,
                 max_running_seqs=local_max_running_prompts,
                 kv_block_size=self.config.runtime.kv_block_size,
+                prompt_features=prompt_features,
             )
             if share_prompt_kv
             else local_max_running_prompts * max_blocks_per_seq
@@ -384,14 +385,14 @@ class ArenoEngine:
         max_prefill_tokens: int,
         max_running_seqs: int,
     ) -> bool:
-        """Limit sharing to the tested, immutable text-only rollout path."""
+        """Limit sharing to supported single-GPU rollout inputs."""
 
         model = self.config.model
         if (
             os.getenv("ARENO_SHARE_PROMPT_KV", "0") != "1"
             or self.config.runtime.device_type != "cuda"
             or not torch.cuda.is_available()
-            or model.model_type not in {"qwen3", "llama", "olmo2"}
+            or model.model_type not in {"qwen3", "qwen3_5", "qwen3_5_vl", "llama", "olmo2"}
             or model.dtype != torch.bfloat16
             or self.config.tp_size != 1
             or self.config.dp_size != 1
@@ -400,16 +401,22 @@ class ArenoEngine:
             or sum(len(prompt) for prompt in prompts) > max_prefill_tokens
         ):
             return False
-        if prompt_features is not None and any(feature is not None for feature in prompt_features):
+        if (
+            model.model_type != "qwen3_5_vl"
+            and prompt_features is not None
+            and any(feature is not None for feature in prompt_features)
+        ):
             return False
         previous = None
         seen = set()
-        has_duplicate = False
-        for prompt in prompts:
-            key = tuple(prompt)
+        for index, prompt in enumerate(prompts):
+            features = prompt_features[index] if prompt_features is not None else None
+            try:
+                key = (tuple(prompt), _prompt_feature_key(features))
+            except TypeError:
+                return False
             if key in seen and key != previous:
                 return False
-            has_duplicate |= key in seen
             seen.add(key)
             previous = key
         return len(seen) < len(prompts)
