@@ -229,9 +229,11 @@ class TrainingManager:
                         if param.requires_grad
                     }
                 with torch.no_grad(), routing_replay_context(train_meta):
-                    reference = torch.func.functional_call(train_model, self._rlcd_reference, (), model_kwargs)
-                    data_pack["_rlcd_reference"] = _rationale_logprobs(reference, train_model, data_pack)
-                    del reference
+                    data_pack["_rlcd_reference"] = torch.func.functional_call(
+                        _RationaleScorer(train_model),
+                        {f"model.{name}": value for name, value in self._rlcd_reference.items()},
+                        (model_kwargs, data_pack),
+                    )
             report_training_event(
                 "forward_start", tokens=tokens.numel(), sequences=data_pack["train_cu_seqlens"].numel() - 1
             )
@@ -562,6 +564,17 @@ def _actor_train_model(worker):
     if worker.config.model.model_type == "gemma4":
         return unwrap_model(worker.model)
     return worker.model
+
+
+class _RationaleScorer(torch.nn.Module):
+    """Run the model and score its rationale in one module, so functional_call swaps the LM head too."""
+
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+
+    def forward(self, model_kwargs, pack):
+        return _rationale_logprobs(self.model(**model_kwargs), self.model, pack)
 
 
 def _rationale_logprobs(output, model, pack):
