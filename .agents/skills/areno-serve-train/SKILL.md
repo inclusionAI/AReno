@@ -1,25 +1,25 @@
 ---
 name: areno-serve-train
-description: Update the running AReno chat model through blocking POST /train. Use for local self-training, scored GRPO or GSPO rollouts, supervised corrections, 在线训练, 阻塞式训练 or 训练自己 in Pi, Codex or Claude Code.
+description: In areno-rsi, train yourself through POST /train on the model already generating your replies. No checkpoint path is needed. Use for local self-training, scored GRPO or GSPO rollouts, supervised corrections, 在线训练, 阻塞式训练 or 训练自己 in Pi, Codex or Claude Code.
 ---
 
 # Train the serving policy
 
-Use this for a requested weight update on an existing, trusted AReno server. Resolve `SKILL_DIR` to this file's parent. The caller supplies `ARENO_TRAIN_TOKEN` through the environment. The helper targets `http://127.0.0.1:8000` by default. Set `ARENO_TRAIN_URL` to another loopback server root if needed. Never print the credential or pass it as a CLI argument.
+**In `areno-rsi`, you are training yourself.** The server has already loaded the checkpoint that generates your replies. A successful `POST /train` updates your live LoRA weights in place. Your next reply uses the updated weights automatically.
 
-Confirm the target model using `GET /v1/models`. A Pi conversation can be hosted by a different model. Only the target server learns. Check that the task, accepted feedback source and update budget are clear. Default to one update when asked for a single training round. For explanation or payload preparation only, do not submit a block.
+Do not ask for a checkpoint path, search for model files, download weights or reload the model. Send only the training block. To save your updated weights, use `areno-serve-save` on the same server.
 
-## Server setup when requested
+**Submit every weight update through the existing server's `POST /train` endpoint. Never run `areno train` or launch a separate training job. Never run `areno serve` or restart the server.**
 
-Run with this AReno checkout installed, using a training-capable host. Bind to localhost. Supply a secret token shared by server and client. Leave the token unset on ordinary inference servers. For a new shell pair, generate the credential once in their shared parent with `export ARENO_TRAIN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"`.
+The bundled `scripts/train.py train` command is an HTTP client. It sends one block to `POST /train` and waits for the server to update the live model.
 
-```bash
-ARENO_TRAIN_DIR=./checkpoints ARENO_TRAIN_LR=1e-5 \
-  areno serve --model-path "$MODEL" --host 127.0.0.1 --port 8000 \
-  --world-size 1 --tp-size 1 --attn-backend native --lora-rank 8
-```
+`areno-rsi` supplies the current server's loopback URL (including its port) in `ARENO_TRAIN_URL` and its credential in `ARENO_TRAIN_TOKEN`. The helper reads both directly. Keep them unchanged. Never print the token or pass it as a command-line argument.
 
-LoRA limits updated parameters. Omitting LoRA trains all trainable weights and costs more memory. Use ordinary CUDA or MLX chat serving, one data-parallel replica, no speculative decoding or MLX Q4. A running inference-only server requires a restart to enable training. Do not replace a running service without the user's authorization.
+If either variable is missing, the server is unreachable or authentication fails, stop and report the problem. Do not guess a port or generate a new token.
+
+Resolve `SKILL_DIR` to this file's parent. Outside `areno-rsi`, confirm the target model with `GET /v1/models` before training. For scored training, use its `POST /train/rollout` endpoint to sample.
+
+Check that the task, accepted feedback source and update budget are clear. Default to one update when asked for a single training round. For explanation or payload preparation only, do not submit a block.
 
 ## Choose one block
 

@@ -92,12 +92,15 @@ class FakeBackend:
 
 
 @pytest.fixture
-def server(monkeypatch, tmp_path):
+def server(monkeypatch, tmp_path, request):
     httpx = pytest.importorskip("httpx")
     fake = FakeBackend()
     monkeypatch.setattr(trainer, "get_backend_cls", lambda _: lambda: fake)
     monkeypatch.setenv("ARENO_TRAIN_TOKEN", "test-token")
-    monkeypatch.setenv("ARENO_TRAIN_DIR", str(tmp_path))
+    if getattr(request, "param", None) == "no_directory":
+        monkeypatch.delenv("ARENO_TRAIN_DIR", raising=False)
+    else:
+        monkeypatch.setenv("ARENO_TRAIN_DIR", str(tmp_path))
     for module in (serve, trainer):
         monkeypatch.setattr(module, "load_tokenizer", lambda _: Tokenizer())
         monkeypatch.setattr(module, "load_processor", lambda _: None)
@@ -190,6 +193,8 @@ def test_scored_rollout_reuses_exact_tokens_and_expires_on_update(server, algo):
         assert (await score([0, 0])).status_code == 422
         assert (await score([0, 1, 2])).status_code == 422
         assert "end" not in fake.events
+        saved = await client.post("/save", headers=AUTH)
+        assert saved.json()["version"] == 0
         assert (await score([0, 1])).json()["rows"] == 2
         rows, loss, _ = fake.batch
         assert loss.__name__ == f"{algo}_loss_fn"
@@ -240,7 +245,7 @@ def test_training_is_opt_in(monkeypatch, tmp_path):
         default_max_tokens=4,
         decode_progress_interval_s=0,
     )
-    assert not any(route.path.startswith("/train") for route in app.routes)
+    assert not any(route.path.startswith("/train") or route.path == "/save" for route in app.routes)
 
 
 def test_cuda_train_config_uses_shared_backend(monkeypatch):
@@ -316,5 +321,88 @@ def test_pi_buffered_sse_and_training_receipt(rsi_env, server):
         final = (await client.get("/train/status", headers=AUTH)).json()
         assert final["version"] == 1 and Path(final["checkpoint"]).name.startswith("step-1-")
         assert fake.version == 1
+
+    server(scenario)
+
+
+def test_save_queues_behind_train_and_checks_version_after_waiting(rsi_env, server):
+    async def scenario(client, fake, state):
+        fake.release.clear()
+        update = asyncio.create_task(client.post("/train", json=SFT, headers=AUTH))
+        await until(fake.start.is_set)
+        stale = asyncio.create_task(client.post("/save", headers=AUTH, json={"expected_version": 0}))
+        save = asyncio.create_task(client.post("/save", headers=AUTH, json={"expected_version": 1}))
+        await asyncio.sleep(0)
+        assert not stale.done() and not save.done()
+        fake.release.set()
+        autosave = (await update).json()["checkpoint"]
+        assert (await stale).status_code == 409
+        result = (await save).json()
+        assert result["version"] == fake.version == 1
+        assert result["checkpoint"] != autosave and "step-1-" in result["checkpoint"]
+        assert fake.events == ["begin", "end", "train", "save", "begin", "end", "save", "begin"]
+        assert (await client.get("/train/status", headers=AUTH)).json()["checkpoint"] == result["checkpoint"]
+
+    server(scenario)
+
+
+def test_save_checks_credentials_and_preserves_last_checkpoint_on_failure(server):
+    async def scenario(client, fake, state):
+        assert (await client.post("/save")).status_code == 401
+        assert (await client.post("/save", headers=AUTH, json={"path": "client-path"})).status_code == 422
+        assert fake.events == ["begin"]
+        assert (await client.post("/train", headers=AUTH, json=SFT)).status_code == 200
+        checkpoint = (await client.post("/save", headers=AUTH, json={})).json()["checkpoint"]
+        assert "step-1-" in checkpoint
+
+        def fail(ctx, path):
+            raise OSError("disk full")
+
+        fake.save_checkpoint = fail
+        assert (await client.post("/save", headers=AUTH)).status_code == 500
+        status = (await client.get("/train/status", headers=AUTH)).json()
+        assert status["version"] == 1 and status["checkpoint"] == checkpoint
+        assert (await client.post("/v1/chat/completions", json=CHAT)).status_code == 200
+
+    server(scenario)
+
+
+@pytest.mark.parametrize("server", ["no_directory"], indirect=True)
+def test_save_requires_server_directory(server):
+    async def scenario(client, fake, state):
+        assert (await client.post("/save", headers=AUTH)).status_code == 422
+        assert fake.events == ["begin"]
+
+    server(scenario)
+
+
+def test_disconnected_save_drains_chat_and_blocks_new_readers(server):
+    async def scenario(client, fake, state):
+        def save(ctx, path):
+            fake.events.append("save")
+            fake.start.set()
+            assert fake.release.wait(5)
+            return path
+
+        fake.save_checkpoint = save
+        fake.read.clear()
+        fake.release.clear()
+        chat = asyncio.create_task(client.post("/v1/chat/completions", json=CHAT))
+        await until(lambda: "read" in fake.events)
+        writer = asyncio.create_task(client.post("/save", headers=AUTH))
+        await until(state.admission.locked)
+        assert fake.events == ["begin", "read"]
+        fake.read.set()
+        assert (await chat).status_code == 200
+        await until(fake.start.is_set)
+        writer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await writer
+        later = asyncio.create_task(client.post("/v1/chat/completions", json=CHAT))
+        await asyncio.sleep(0)
+        assert state.admission.locked() and not later.done()
+        fake.release.set()
+        assert (await later).status_code == 200
+        assert fake.events == ["begin", "read", "done", "end", "save", "begin", "read", "done"]
 
     server(scenario)

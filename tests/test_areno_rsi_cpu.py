@@ -100,7 +100,7 @@ echo install >> "$HOME/downloads"
 cat > "$2" <<'INSTALL'
 set -eu
 test ! -t 0
-printf '#!/bin/sh\\necho --no-mcp --skill --offline\\n' > "$PI_CODING_AGENT_DIR/bin/pi"
+printf '#!/bin/sh\\necho --no-mcp --skill --offline --append-system-prompt\\n' > "$PI_CODING_AGENT_DIR/bin/pi"
 chmod +x "$PI_CODING_AGENT_DIR/bin/pi"
 INSTALL""",
     }
@@ -149,6 +149,7 @@ def test_rsi_launch_and_check_real_status(tmp_path, mode, applied, from_file, mo
         "areno/cli/__init__.py",
         "areno/cli/serve_train.py",
         ".agents/skills/areno-serve-train/SKILL.md",
+        ".agents/skills/areno-debug-runtime/SKILL.md",
     ]:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).touch()
@@ -198,12 +199,21 @@ from pathlib import Path
 agent = Path(os.environ["PI_CODING_AGENT_DIR"])
 assert Path(shutil.which("node")) == agent.parents[3] / ".local/share/pi-node/current/bin/node"
 if sys.argv[1:] == ["--help"]:
-    print("--no-mcp --skill --offline")
+    print("--no-mcp --skill --offline --append-system-prompt")
     sys.exit(0)
 models = json.loads((agent / "models.json").read_text())
 assert models["providers"]["areno"]["baseUrl"] == os.environ["ARENO_TRAIN_URL"] + "/v1"
 assert sys.argv[sys.argv.index("--model")+1] == "areno/policy"
-assert Path(os.environ["SKILL_DIR"], "SKILL.md").is_file()
+instructions = sys.argv[sys.argv.index("--append-system-prompt") + 1]
+assert "your own weights" in instructions and "checkpoint is already loaded" in instructions
+assert "Never run areno serve or areno train" in instructions
+assert "areno-serve-train (POST /train)" in instructions and "areno-serve-save (POST /save)" in instructions
+assert os.environ["ARENO_TRAIN_TOKEN"] not in instructions
+skills = Path(sys.argv[sys.argv.index("--skill") + 1])
+assert skills.is_absolute()
+assert (skills / "areno-debug-runtime/SKILL.md").is_file()
+assert Path(os.environ["SKILL_DIR"]) == skills / "areno-serve-train"
+assert (skills / "areno-serve-train/SKILL.md").is_file()
 assert not os.getenv("HF_TOKEN") and not os.getenv("ARENO_VLM_API_KEY")
 if "--print" in sys.argv:
     prompt = sys.stdin.buffer.read()

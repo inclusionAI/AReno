@@ -1,0 +1,4 @@
+interface:
+  display_name: "AReno Serve Save"
+  short_description: "Save the current model from a live AReno server"
+  default_prompt: "Use $areno-serve-save to save my current AReno weights and report the checkpoint path."

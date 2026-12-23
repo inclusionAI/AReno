@@ -200,12 +200,18 @@ def test_steady_state_ranking_and_dashboard_report(tmp_path, monkeypatch):
             thread.join()
 
 
-def test_serve_train_client_sends_one_authenticated_block(tmp_path, monkeypatch):
+def test_serve_clients_send_authenticated_requests(tmp_path, monkeypatch):
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     calls = []
 
     class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            calls.append((self.path, self.headers["Authorization"], None))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"version":1}')
+
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
             calls.append((self.path, self.headers["Authorization"], json.loads(body)))
@@ -213,16 +219,17 @@ def test_serve_train_client_sends_one_authenticated_block(tmp_path, monkeypatch)
             self.end_headers()
             self.wfile.write(b'{"version":1}')
 
-    script = SKILLS / "areno-serve-train/scripts/train.py"
+    train = SKILLS / "areno-serve-train/scripts/train.py"
+    save = SKILLS / "areno-serve-save/scripts/save.py"
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
         monkeypatch.setenv("ARENO_TRAIN_URL", f"http://127.0.0.1:{server.server_port}")
         monkeypatch.setenv("ARENO_TRAIN_TOKEN", "test-token")
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            for mode in ("rollout", "train"):
+            for args in ([train, "rollout"], [train, "train"], [save, "--status"], [save, "--expected-version", "1"]):
                 result = subprocess.run(
-                    [sys.executable, str(script), mode],
+                    [sys.executable, *args],
                     input='{"prompt":"test"}',
                     cwd=tmp_path,
                     capture_output=True,
@@ -235,4 +242,9 @@ def test_serve_train_client_sends_one_authenticated_block(tmp_path, monkeypatch)
         finally:
             server.shutdown()
             thread.join()
-    assert calls == [(path, "Bearer test-token", {"prompt": "test"}) for path in ("/train/rollout", "/train")]
+    assert calls == [
+        ("/train/rollout", "Bearer test-token", {"prompt": "test"}),
+        ("/train", "Bearer test-token", {"prompt": "test"}),
+        ("/train/status", "Bearer test-token", None),
+        ("/save", "Bearer test-token", {"expected_version": 1}),
+    ]
