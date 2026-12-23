@@ -481,6 +481,11 @@ Use ``--print`` to run one prompt and exit. The launcher selects this mode
 automatically when standard input or output is redirected. This mode
 requires a prompt and copies Pi's output to ``pi.log``.
 
+Pass ``--disable-thinking`` to ``areno-rsi`` to forward that flag to
+``areno serve``. Supported chat templates then receive ``enable_thinking=False``.
+If you omit the flag, the template uses its default. Pi's own
+``--thinking off`` setting stays unchanged.
+
 The launcher starts a loopback LoRA server with ``--max-running-prompts 1``
 so the KV cache only needs space for one active sequence. Additional
 samples wait for that slot. After an authenticated ``GET /train/status``

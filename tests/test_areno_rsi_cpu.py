@@ -13,8 +13,11 @@ LAUNCHER = Path(__file__).resolve().parents[1] / "areno-rsi"
 
 
 @pytest.mark.parametrize("hub", ["modelscope", "hf"])
-def test_rsi_dry_run(tmp_path, hub):
+@pytest.mark.parametrize("disable_thinking", [False, True])
+def test_rsi_dry_run(tmp_path, hub, disable_thinking):
     args = [] if hub == "modelscope" else ["--model-hub", hub]
+    if disable_thinking:
+        args.append("--disable-thinking")
     result = subprocess.run(
         ["bash", str(LAUNCHER), "--dry-run", "--no-install", "--ckpt", "a/b", "--prompt", "hello", *args],
         cwd=tmp_path,
@@ -23,6 +26,7 @@ def test_rsi_dry_run(tmp_path, hub):
         check=True,
     )
     assert f"hub={hub} ckpt=a/b" in result.stdout and not list(tmp_path.iterdir())
+    assert ("--disable-thinking" in result.stdout) == disable_thinking
 
 
 @pytest.fixture
@@ -143,7 +147,8 @@ INSTALL""",
         ("empty", False, False),
     ],
 )
-def test_rsi_launch_and_check_real_status(tmp_path, mode, applied, from_file, monkeypatch):
+@pytest.mark.parametrize("disable_thinking", [False, True])
+def test_rsi_launch_and_check_real_status(tmp_path, mode, applied, from_file, disable_thinking, monkeypatch):
     monkeypatch.delenv("ARENO_TRAIN_MAX_UPDATES", raising=False)
     root = tmp_path / "source with spaces"
     cli = root / "areno/cli"
@@ -177,6 +182,7 @@ def arg(key):
     return sys.argv[sys.argv.index(key) + 1]
 assert sys.argv[1] == "serve" and arg("--host") == "127.0.0.1"
 assert arg("--max-running-prompts") == "1"
+assert sys.argv.count("--disable-thinking") == int(os.environ["EXPECT_DISABLE_THINKING"])
 assert arg("--model-path") == str(Path("resolved").resolve())
 assert "ARENO_TRAIN_MAX_UPDATES" not in os.environ
 assert os.environ["ARENO_TRAIN_AUTOSAVE"] == "1"
@@ -211,6 +217,7 @@ if sys.argv[1:] == ["--help"]:
 models = json.loads((agent / "models.json").read_text())
 assert models["providers"]["areno"]["baseUrl"] == os.environ["ARENO_TRAIN_URL"] + "/v1"
 assert sys.argv[sys.argv.index("--model")+1] == "areno/policy"
+assert "--disable-thinking" not in sys.argv and sys.argv[sys.argv.index("--thinking")+1] == "off"
 instructions = sys.argv[sys.argv.index("--append-system-prompt") + 1]
 assert "your own weights" in instructions and "checkpoint is already loaded" in instructions
 assert "Never run areno serve or areno train" in instructions
@@ -273,6 +280,7 @@ if b"apply update" in prompt:
         HF_TOKEN="private",
         ARENO_VLM_API_KEY="private",
         ARENO_RSI_START_TIMEOUT="5",
+        EXPECT_DISABLE_THINKING=str(int(disable_thinking)),
         TERM="xterm-256color",
     )
     args = ["bash", str(root / "areno-rsi"), "--no-install", "--ckpt", "org/ckpt"]
@@ -282,6 +290,8 @@ if b"apply update" in prompt:
         args.extend(["--prompt-file", str(goal)] if from_file else ["--prompt", prompt])
     if mode == "print":
         args.append("--print")
+    if disable_thinking:
+        args.append("--disable-thinking")
     if mode == "pipe":
         result = subprocess.run(args, cwd=tmp_path, env=env, text=True, capture_output=True, timeout=15)
         output = result.stdout
