@@ -426,12 +426,11 @@ runs the `official Pi installer <https://pi.dev/>`_ non-interactively to
 install the latest release. Private Pi and Node installations live under
 ``ARENO_RSI_HOME`` (default ``~/.cache/areno-rsi``).
 
-During testing, the target is the latest commit on the ``rsi`` branch of
-``inclusionAI/AReno``. The launcher compares it with the editable checkout's
-HEAD or the Git commit recorded by pip for ``PYTHON`` (default ``python3``).
-Matching commits skip pip. A release number alone cannot identify a commit.
-When necessary, the launcher clones the target commit into its cache and
-leaves your checkout untouched.
+The launcher checks the latest commit on its configured AReno branch.
+It skips pip when that commit matches the editable checkout's HEAD or the
+Git commit recorded by pip for ``PYTHON`` (default ``python3``). When needed,
+the launcher clones the target commit into its cache and leaves your
+checkout untouched.
 
 If the installed commit is missing, unknown, or different, the launcher
 runs ``python -m pip install -e . --no-build-isolation`` in the target
