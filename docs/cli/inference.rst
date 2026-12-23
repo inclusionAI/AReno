@@ -7,7 +7,7 @@ Inference CLI reference
 
 Start an OpenAI-compatible HTTP server backed by the native AReno runtime.
 The server exposes ``/v1/chat/completions``, accepts standard chat-completion
-``tools`` fields, and keeps one rollout session open for the process lifetime
+``tools`` fields, and normally keeps one rollout session open for the process lifetime
 so rollout and scheduler state can be reused across requests. Linux selects
 CUDA; Apple Silicon selects MLX.
 
@@ -341,3 +341,145 @@ Help
 .. code-block:: bash
 
    areno serve --help
+
+.. _rsi-blocking-updates:
+
+Blocking updates on a live chat server
+--------------------------------------
+
+Set a secret ``ARENO_TRAIN_TOKEN`` before starting the process to register
+``POST /train`` and ``POST /train/rollout``. Without it both routes are
+absent. Bind to loopback and send ``Authorization: Bearer <token>`` on both
+routes. Ordinary chat stays unauthenticated. Keep the credential out of
+prompts and share it only with trusted clients.
+
+.. code-block:: bash
+
+   export ARENO_TRAIN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+   ARENO_TRAIN_LR=1e-5 ARENO_TRAIN_DIR=./checkpoints \
+     areno serve --model-path "$MODEL" --host 127.0.0.1 --port 8000 \
+       --world-size 1 --tp-size 1 --attn-backend native --lora-rank 8
+
+The server uses one trainable Trainer for chat and training. Allow room for
+gradients, optimizer state and activations. Use CUDA with world size equal
+to TP size, or single-device MLX. Speculative decoding, JEV serving, MLX
+Q4 and MLX QLoRA are excluded. Without a LoRA rank or adapter, the server
+performs full training. The learning rate defaults to 1e-5.
+
+A training block queues for exclusive access. Earlier generations finish,
+including those whose clients disconnected. Later generations wait. The
+server closes the rollout session, accumulates all microbatches into one
+optimizer update, optionally saves, reopens the session and returns the
+version, algorithm, row count and metrics. Concurrent blocks run serially.
+Health checks remain available. No judge, tool or nested generation runs
+inside the exclusive phase.
+
+For supervised text, submit one to 64 prompt/response pairs to ``POST /train``.
+
+.. code-block:: json
+
+   {"algo":"sft","examples":[{"prompt":"What is 3 + 4?","response":"7"}],"mini_bs":1,"save":true}
+
+For GRPO or GSPO, call ``POST /train/rollout`` first. Each prompt is a text
+generation prompt. This samples 2 to 16 completions and keeps token IDs
+and behavior log probabilities on the server.
+
+.. code-block:: json
+
+   {"prompt":"Draw a red circle in SVG.","n":3,"max_tokens":512}
+
+The response contains ``group_id``, ``version`` and ordered ``completions``.
+Score them externally, then send ``POST /train`` with one finite reward per
+completion in the original order. Replace the example ID with the real ID.
+
+.. code-block:: json
+
+   {"algo":"grpo","groups":[{"group_id":"returned-id","rewards":[0.9,0.5,0.0]}]}
+
+Use ``gspo`` for sequence-level ratios. Only the latest 16 groups are retained.
+All expire when an update starts. HTTP 409 means sample again. A group
+with identical scores is skipped. An entirely flat block returns HTTP 422.
+Both modes default to ``mini_bs=1`` and ``save=false``. Saved checkpoints
+use unique paths under the server's ``ARENO_TRAIN_DIR``. A
+``checkpoint_error`` means the in-memory update succeeded but saving failed.
+
+Updates take effect immediately. Versions and unsaved weights are local
+to this process. There is no automatic rollback. Disconnecting does not
+abort a running update. Inspect the server before retrying an interrupted
+request or HTTP 500. If the rollout session cannot restart, the server
+stops admitting work and requires a restart.
+
+
+.. _rsi-launcher:
+
+Running Pi with areno-rsi
+-------------------------
+
+See :doc:`../concepts/rsi` for an example of choosing training data and
+measuring whether an update helped.
+
+From this checkout, use a trusted tool-calling model and a concrete goal.
+The launcher needs Bash, Git, Python 3.10+, curl and a CUDA or Apple Silicon host.
+It checks for a compatible Pi on PATH, in the Pi agent directory, and in
+the launcher cache. If needed, it
+runs the `official Pi installer <https://pi.dev/>`_ non-interactively to
+install the latest release. Private Pi and Node installations live under
+``ARENO_RSI_HOME`` (default ``~/.cache/areno-rsi``).
+
+The launcher checks the latest commit on the AReno ``main`` branch.
+It skips pip when that commit matches the editable checkout's HEAD or the
+Git commit recorded by pip for ``PYTHON`` (default ``python3``). When needed,
+the launcher clones the target commit into its cache and leaves your
+checkout untouched.
+
+If the installed commit is missing, unknown, or different, the launcher
+runs ``python -m pip install -e . --no-build-isolation`` in the target
+checkout using the current Python environment. Pip can install or update
+dependencies if the environment does not satisfy AReno's requirements.
+Use ``--dry-run`` to check the remote commit and preview the decision.
+Use ``--no-install`` to skip the remote check and both installations.
+For a standalone script, set ``ARENO_RSI_SOURCE`` to an existing checkout.
+
+.. code-block:: bash
+
+   ./areno-rsi --ckpt Qwen/Qwen3-4B \
+     --prompt 'Make ten short arithmetic exercises and check answers with Python. Train one SFT block on eight, then evaluate the two held-out exercises.'
+
+Pass a local directory or a model ID. Remote checkpoints come from
+ModelScope by default. Use ``--model-hub hf`` for Hugging Face.
+To start an interactive session with the default provider, run
+
+.. code-block:: bash
+
+   ./areno-rsi --ckpt Qwen/Qwen3-4B
+
+The terminal shows the selected provider, download progress from its SDK,
+and the resolved checkpoint directory. A cached model may need no download.
+
+In a terminal, Pi opens its interactive interface. You can watch tool calls,
+read their results, and send follow-up messages. Use ``--prompt`` or
+``--prompt-file goal.txt`` to send the first message automatically, or type it
+in Pi. Press Ctrl+D on an empty input line to exit. Specify any judge,
+training schedule and stopping criteria in the prompt. The training skill
+is available for Pi to use as needed.
+
+Use ``--print`` to run one prompt and exit. The launcher selects this mode
+automatically when standard input or output is redirected. This mode
+requires a prompt and copies Pi's output to ``pi.log``.
+
+The launcher starts a loopback LoRA server with ``--max-running-prompts 1``
+so the KV cache only needs space for one active sequence. Additional
+samples wait for that slot. The launcher waits for authenticated
+``GET /train/status``, and starts Pi in a fresh run directory with the
+``areno-serve-train`` skill. Chat requests with ``stream=true`` get buffered
+OpenAI-compatible SSE events after generation, including tool calls.
+Pi has local shell access. The private configuration and work directory
+do not sandbox filesystem or network access. Run untrusted tasks in an
+isolated environment.
+
+The launcher enables autosave and leaves the update count open by default.
+Pi can finish successfully without training. If weights changed, the launcher
+checks the saved PEFT files before stopping its server.
+Check ``result.json`` and ``serve.log`` under ``runs/rsi/run.*/``.
+A saved update does not establish a quality gain. Use ``--adapter PATH``
+with the same base model to continue from a saved adapter.

@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import json
+import os
 import time
 import warnings
 from dataclasses import dataclass, field
@@ -17,7 +19,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 import click
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from areno.adapters import LoraConfig
@@ -91,6 +93,7 @@ class ChatCompletionRequest(BaseModel):
     top_k: int = Field(default=-1, ge=-1)
     n: int = Field(default=1, ge=1)
     stream: bool = False
+    stream_options: dict[str, Any] | None = None
     stop: str | list[str] | None = None
     seed: int | None = None
 
@@ -175,8 +178,21 @@ class ServeState:
     stop_token_ids: tuple[int, ...]
     eos_token_id: int | None
     active_tasks: set[asyncio.Task] = field(default_factory=set)
+    admission: asyncio.Lock = field(default_factory=asyncio.Lock)
+    training_tasks: set[asyncio.Task] = field(default_factory=set)
     closing: bool = False
     rollout_session_started: bool = False
+
+    async def admit(self, function, *args) -> asyncio.Task:
+        # Only admission is serialized. A writer holds this same FIFO lock
+        # across drain, train and resume. Track actual engine work, not HTTP lifetimes.
+        async with self.admission:
+            if self.closing:
+                raise HTTPException(status_code=503, detail="server is shutting down")
+            task = asyncio.create_task(function(*args))
+            self.active_tasks.add(task)
+            task.add_done_callback(self.active_tasks.discard)
+            return task
 
 
 class _ToolParserTrainerShim:
@@ -260,31 +276,11 @@ class _CudaServeRuntime:
         return await self._engine.generate_rollout_async(prompts, sampling_params=cuda_sampling, **kwargs)
 
 
-class _MlxServeRuntime:
-    """Serve adapter over the same public Trainer lifecycle used by training."""
+class _TrainerServeRuntime:
+    """Run generation and optional exclusive updates on the same Trainer."""
 
-    def __init__(
-        self,
-        model_path: str,
-        *,
-        max_running_prompts: int,
-        decode_progress_interval_s: float,
-        lora: LoraConfig | None,
-        base_model_name_or_path: str | None,
-        quantization_bits: int | None = None,
-        quantization_group_size: int = 64,
-    ) -> None:
-        config = MlxConfig(
-            quantization_bits=quantization_bits,
-            quantization_group_size=quantization_group_size,
-            inference_only=True,
-            model_path=model_path,
-            base_model_name_or_path=base_model_name_or_path,
-            max_running_prompts=max_running_prompts,
-            decode_progress_interval_s=decode_progress_interval_s,
-            lora=lora,
-        )
-        self._trainer = Trainer(1, model_path, backend_type=MLX, custom_config=config)
+    def __init__(self, trainer: Trainer) -> None:
+        self._trainer = trainer
         self._trainer._usage_stats_mode = None  # The HTTP app owns the reporting session.
         self._trainer.init()
         self.tokenizer = self._trainer.get_tokenizer()
@@ -323,6 +319,33 @@ class _MlxServeRuntime:
         return _ServeRollout(response_ids=response_ids, finish_reason=finish_reason)
 
 
+class _MlxServeRuntime(_TrainerServeRuntime):
+    """Serve adapter over the same public Trainer lifecycle used by training."""
+
+    def __init__(
+        self,
+        model_path: str,
+        *,
+        max_running_prompts: int,
+        decode_progress_interval_s: float,
+        lora: LoraConfig | None,
+        base_model_name_or_path: str | None,
+        quantization_bits: int | None = None,
+        quantization_group_size: int = 64,
+    ) -> None:
+        config = MlxConfig(
+            quantization_bits=quantization_bits,
+            quantization_group_size=quantization_group_size,
+            inference_only=True,
+            model_path=model_path,
+            base_model_name_or_path=base_model_name_or_path,
+            max_running_prompts=max_running_prompts,
+            decode_progress_interval_s=decode_progress_interval_s,
+            lora=lora,
+        )
+        super().__init__(Trainer(1, model_path, backend_type=MLX, custom_config=config))
+
+
 def _create_serve_runtime(
     *,
     model_path: str,
@@ -338,7 +361,25 @@ def _create_serve_runtime(
     base_model_name_or_path: str | None,
     quantization_bits: int | None = None,
     quantization_group_size: int = 64,
-) -> _CudaServeRuntime | _MlxServeRuntime:
+    train_enabled: bool = False,
+) -> _CudaServeRuntime | _TrainerServeRuntime:
+    if train_enabled:
+        from areno.cli.serve_train import build_trainer
+
+        return _TrainerServeRuntime(
+            build_trainer(
+                model_path,
+                backend=backend_type,
+                tp_size=tp_size,
+                world_size=world_size,
+                lora=lora,
+                base_model=base_model_name_or_path,
+                max_running=max_running_prompts,
+                progress_interval=decode_progress_interval_s,
+                eager=eager_decode,
+                attention=attn_backend,
+            )
+        )
     if backend_type == MLX:
         if world_size != 1 or tp_size != 1:
             raise ValueError("MLX serving requires --world-size 1 and --tp-size 1")
@@ -398,6 +439,12 @@ def create_app(
         raise ValueError("world_size must be divisible by tp_size")
 
     backend_type = backend_type or default_backend_type()
+    train_token = os.environ.get("ARENO_TRAIN_TOKEN")
+    if train_token:
+        if not train_token.isascii() or not train_token.isprintable() or not train_token.strip():
+            raise ValueError("ARENO_TRAIN_TOKEN requires a nonempty ASCII token")
+        if sgl_jev or decision_checkpoint is not None or speculative_draft_tokens or mlx_quantize_bits is not None:
+            raise ValueError("online training requires ordinary chat serving without speculation or --q4")
     if mlx_quantize_bits is not None:
         from areno.api.backend.mlx.quantization import validate_quantization
 
@@ -465,6 +512,7 @@ def create_app(
     )
     parser_trainer = _ToolParserTrainerShim(model_path=model_path, tokenizer=tokenizer)
     engine = _create_serve_runtime(
+        train_enabled=bool(train_token),
         model_path=model_path,
         backend_type=backend_type,
         tp_size=tp_size,
@@ -482,7 +530,7 @@ def create_app(
             else {}
         ),
     )
-    if backend_type == MLX:
+    if backend_type == MLX or train_token:
         tokenizer = engine.tokenizer
         processor = engine.processor
         configure_chat_template_enable_thinking(tokenizer, chat_template_enable_thinking)
@@ -504,6 +552,10 @@ def create_app(
     app.state.areno_serve = state
     app.state.decode_progress_interval_s = float(decode_progress_interval_s)
     app.state.usage_stats = None
+    if train_token:
+        from areno.cli.serve_train import install_training
+
+        install_training(app, state, engine._trainer, train_token)
 
     @app.on_event("startup")
     async def startup() -> None:
@@ -538,8 +590,7 @@ def create_app(
     async def shutdown() -> None:
         """Signal closing, drain in-flight request tasks, then tear the engine down."""
         state.closing = True
-        if state.active_tasks:
-            await asyncio.gather(*state.active_tasks, return_exceptions=True)
+        await asyncio.gather(*state.training_tasks, *state.active_tasks, return_exceptions=True)
         try:
             if state.rollout_session_started:
                 await state.engine.end_rollout_session_async()
@@ -553,6 +604,8 @@ def create_app(
     @app.get("/health")
     def health() -> dict[str, str]:
         """Liveness probe."""
+        if state.closing:
+            raise HTTPException(status_code=503, detail="server unavailable")
         return {"status": "ok"}
 
     @app.get("/v1/models")
@@ -571,10 +624,10 @@ def create_app(
         }
 
     @app.post("/v1/chat/completions", response_model=ChatCompletionResponse)
-    async def chat_completions(raw_request: Request, request: ChatCompletionRequest) -> ChatCompletionResponse:
+    async def chat_completions(
+        raw_request: Request, request: ChatCompletionRequest
+    ) -> ChatCompletionResponse | Response:
         """Validate the request, encode the prompt, run rollout, and await the response."""
-        if request.stream:
-            raise HTTPException(status_code=400, detail="stream=true is not supported")
         if not request.messages:
             raise HTTPException(status_code=400, detail="messages must be non-empty")
 
@@ -582,14 +635,19 @@ def create_app(
             pending = _prepare_request(state, request)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if state.closing:
-            raise HTTPException(status_code=503, detail="server is shutting down")
-        task = asyncio.create_task(_run_request_task(app, pending))
-        state.active_tasks.add(task)
-        task.add_done_callback(state.active_tasks.discard)
+        await state.admit(_run_request_task, app, pending)
         response = await _await_pending_response(state, raw_request, pending)
         if app.state.usage_stats is not None:
             app.state.usage_stats.record_serving_request()
+        if request.stream:
+            # Pi expects SSE, including indexed tool_call deltas. Like the Harbor
+            # proxy, emit completion events once the whole rollout is available.
+            from areno.agent.harness_proxy import stream_chunks
+
+            usage = bool((request.stream_options or {}).get("include_usage"))
+            chunks = stream_chunks(response.model_dump(), include_usage=usage)
+            body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
+            return Response(body + "data: [DONE]\n\n", media_type="text/event-stream")
         return response
 
     return app

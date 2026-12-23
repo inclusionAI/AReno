@@ -1,0 +1,4 @@
+interface:
+  display_name: "AReno Serve Training"
+  short_description: "Submit one blocking update to a live AReno model"
+  default_prompt: "Use $areno-serve-train to apply a verified training block to my local AReno server and report the result."
