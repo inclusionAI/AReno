@@ -8,7 +8,7 @@ usage() {
 Usage: ./areno-rsi --ckpt PATH_OR_REPO [--prompt 'learning goal' | --prompt-file goal.txt]
 In a terminal, Pi stays interactive after the first prompt. You can also type it in Pi.
 Options:
-  --model-hub hf|modelscope    Source for remote checkpoints (default hf)
+  --model-hub hf|modelscope    Source for remote checkpoints (default modelscope)
   --adapter PATH               Continue from a local PEFT adapter
   --port PORT                  Loopback port (default automatically selected)
   --output DIR                 Parent of the private run directory (default runs/rsi)
@@ -21,7 +21,7 @@ HELP
 }
 
 die() { printf 'areno-rsi: %s\n' "$*" >&2; exit 1; }
-ckpt='' goal='' goal_file='' adapter='' port=0 hub=hf
+ckpt='' goal='' goal_file='' adapter='' port=0 hub=modelscope
 output="$PWD/runs/rsi"
 install=1 dry=0 interactive=0
 if [[ -t 0 && -t 1 ]]; then interactive=1; fi

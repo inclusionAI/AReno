@@ -12,15 +12,17 @@ import pytest
 LAUNCHER = Path(__file__).resolve().parents[1] / "areno-rsi"
 
 
-def test_rsi_dry_run(tmp_path):
+@pytest.mark.parametrize("hub", ["modelscope", "hf"])
+def test_rsi_dry_run(tmp_path, hub):
+    args = [] if hub == "modelscope" else ["--model-hub", hub]
     result = subprocess.run(
-        ["bash", str(LAUNCHER), "--dry-run", "--no-install", "--ckpt", "a/b", "--prompt", "hello"],
+        ["bash", str(LAUNCHER), "--dry-run", "--no-install", "--ckpt", "a/b", "--prompt", "hello", *args],
         cwd=tmp_path,
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "a/b" in result.stdout and not list(tmp_path.iterdir())
+    assert f"hub={hub} ckpt=a/b" in result.stdout and not list(tmp_path.iterdir())
 
 
 @pytest.fixture
@@ -237,7 +239,7 @@ if b"apply update" in prompt:
         ARENO_RSI_START_TIMEOUT="5",
         TERM="xterm-256color",
     )
-    args = ["bash", str(root / "areno-rsi"), "--no-install", "--model-hub", "modelscope", "--ckpt", "org/ckpt"]
+    args = ["bash", str(root / "areno-rsi"), "--no-install", "--ckpt", "org/ckpt"]
     if mode == "empty":
         prompt = ""
     else:

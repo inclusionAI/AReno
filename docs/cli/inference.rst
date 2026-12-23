@@ -445,12 +445,13 @@ For a standalone script, set ``ARENO_RSI_SOURCE`` to an existing checkout.
    ./areno-rsi --ckpt Qwen/Qwen3-4B \
      --prompt 'Make ten short arithmetic exercises and check answers with Python. Train one SFT block on eight, then evaluate the two held-out exercises.'
 
-Pass a local directory or a model ID. Hugging Face is the default.
-To download from ModelScope and start an interactive session, run
+Pass a local directory or a model ID. Remote checkpoints come from
+ModelScope by default. Use ``--model-hub hf`` for Hugging Face.
+To start an interactive session with the default provider, run
 
 .. code-block:: bash
 
-   ./areno-rsi --ckpt Qwen/Qwen3-4B --model-hub modelscope
+   ./areno-rsi --ckpt Qwen/Qwen3-4B
 
 The terminal shows the selected provider, download progress from its SDK,
 and the resolved checkpoint directory. A cached model may need no download.
