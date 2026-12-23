@@ -270,6 +270,54 @@ def test_cuda_train_config_uses_shared_backend(monkeypatch):
     assert config.runtime == {"eager_decode": True, "attn_backend": "native", "keep_rollout_state": False}
 
 
+@pytest.mark.parametrize("tp_size,world_size", [(1, 8), (2, 8)])
+def test_cuda_online_training_uses_all_dp_replicas(monkeypatch, tp_size, world_size):
+    from areno import ArenoEngine
+    from areno.api.backend.cuda.backend import CudaBackend
+    from areno.api.context import Context
+
+    captured = {}
+    monkeypatch.setattr(ArenoEngine, "from_pretrained", lambda path, **kwargs: captured.update(kwargs))
+    monkeypatch.setattr(serve_train, "Trainer", lambda n, path, **kw: Context(n, path, None, kw["custom_config"]))
+    ctx = serve_train.build_trainer(
+        "local",
+        backend=serve.BackendType.CUDA,
+        tp_size=tp_size,
+        world_size=world_size,
+        lora=serve.LoraConfig(rank=8),
+        base_model="base",
+        max_running=16,
+        progress_interval=0,
+        eager=True,
+        attention="native",
+    )
+    CudaBackend().initialize(ctx)
+    assert captured["devices"] == list(range(world_size))
+    assert captured["dp_size"] == world_size // tp_size
+    assert captured["tp_size"] == tp_size
+    assert captured["role"] == "train" and captured["lora_config"].rank == 8
+
+
+@pytest.mark.parametrize(
+    "backend,world_size,error",
+    [(serve.BackendType.CUDA, 3, "positive multiple"), (serve.MLX, 4, "one device")],
+)
+def test_online_training_rejects_invalid_layouts(backend, world_size, error):
+    with pytest.raises(ValueError, match=error):
+        serve_train.build_trainer(
+            "local",
+            backend=backend,
+            tp_size=2,
+            world_size=world_size,
+            lora=None,
+            base_model="base",
+            max_running=16,
+            progress_interval=0,
+            eager=True,
+            attention="native",
+        )
+
+
 def test_scored_reader_and_checkpoint_failure(server):
     async def scenario(client, fake, state):
         def fail(ctx, path):

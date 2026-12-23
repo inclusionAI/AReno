@@ -12,6 +12,13 @@ import pytest
 LAUNCHER = Path(__file__).resolve().parents[1] / "areno-rsi"
 
 
+def test_rsi_goal_extension():
+    node = shutil.which("node")
+    if not node or int(subprocess.check_output([node, "-p", "process.versions.node.split('.')[0]"])) < 22:
+        pytest.skip("Pi uses Node 22+")
+    subprocess.run([node, "--test", Path(__file__).with_name("rsi_goal.test.mjs")], check=True, timeout=20)
+
+
 @pytest.mark.parametrize("hub", ["modelscope", "hf"])
 @pytest.mark.parametrize("disable_thinking", [False, True])
 def test_rsi_dry_run(tmp_path, hub, disable_thinking):
@@ -26,7 +33,52 @@ def test_rsi_dry_run(tmp_path, hub, disable_thinking):
         check=True,
     )
     assert f"hub={hub} ckpt=a/b" in result.stdout and not list(tmp_path.iterdir())
+    assert "Pi goal mode=1" in result.stdout
+    assert "--tp-size 1 --world-size 1 --max-running-prompts 2 " in result.stdout
     assert ("--disable-thinking" in result.stdout) == disable_thinking
+
+
+def test_rsi_world_size_defaults_to_tp_size():
+    result = subprocess.run(
+        ["bash", str(LAUNCHER), "--dry-run", "--no-install", "--ckpt", "a/b", "--prompt", "hi", "--tp-size", "4"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "--tp-size 4 --world-size 4 --max-running-prompts 2 " in result.stdout
+
+
+def test_rsi_offline_dry_run_skips_git(tmp_path):
+    git = tmp_path / "git"
+    git.write_text('#!/bin/sh\ntouch "$HOME/git-called"\nexit 1\n')
+    git.chmod(0o700)
+    result = subprocess.run(
+        ["bash", str(LAUNCHER), "--offline", "--dry-run", "--ckpt", "a/b", "--prompt", "hi"],
+        env=dict(os.environ, HOME=str(tmp_path), PATH=f"{tmp_path}:{os.environ['PATH']}"),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "Offline" in result.stdout and "pip install" not in result.stdout
+    assert not (tmp_path / "git-called").exists()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--tp-size", "0"],
+        ["--world-size", "-2"],
+        ["--max-running-prompts", "1.5"],
+        ["--world-size", "3", "--tp-size", "2"],
+    ],
+)
+def test_rsi_rejects_invalid_serve_sizes(args):
+    result = subprocess.run(
+        ["bash", str(LAUNCHER), "--dry-run", "--no-install", "--ckpt", "a/b", "--prompt", "hi", *args],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0 and args[0] in result.stderr
 
 
 @pytest.fixture
@@ -36,9 +88,12 @@ def main_remote(tmp_path):
     source.mkdir()
     for name in (
         "pyproject.toml",
+        "scripts/rsi-goal.mjs",
         "areno/cli/serve_train.py",
         ".agents/skills/areno-serve-train/SKILL.md",
         ".agents/skills/areno-serve-eval/scripts/eval.py",
+        ".agents/skills/areno-rsi-dataset-prepare/SKILL.md",
+        ".agents/skills/areno-rsi-dataset-prepare/scripts/prepare.py",
     ):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         (source / name).touch()
@@ -109,7 +164,7 @@ echo install >> "$HOME/downloads"
 cat > "$2" <<'INSTALL'
 set -eu
 test ! -t 0
-printf '#!/bin/sh\\necho --no-mcp --skill --offline --append-system-prompt\\n' > "$PI_CODING_AGENT_DIR/bin/pi"
+printf '#!/bin/sh\\necho --no-mcp --skill --offline --extension\\n' > "$PI_CODING_AGENT_DIR/bin/pi"
 chmod +x "$PI_CODING_AGENT_DIR/bin/pi"
 INSTALL""",
     }
@@ -145,6 +200,10 @@ INSTALL""",
         ("interactive", True, False),
         ("interactive", False, True),
         ("empty", False, False),
+        ("skill", False, False),
+        ("goal", False, False),
+        ("plain", False, False),
+        ("paused", False, False),
     ],
 )
 @pytest.mark.parametrize("disable_thinking", [False, True])
@@ -154,6 +213,8 @@ def test_rsi_launch_and_check_real_status(tmp_path, mode, applied, from_file, di
     cli = root / "areno/cli"
     cli.mkdir(parents=True)
     shutil.copy(LAUNCHER, root)
+    (root / "scripts").mkdir()
+    shutil.copy(LAUNCHER.parent / "scripts/rsi-goal.mjs", root / "scripts")
     for name in [
         "areno/__init__.py",
         "areno/cli/__init__.py",
@@ -162,6 +223,8 @@ def test_rsi_launch_and_check_real_status(tmp_path, mode, applied, from_file, di
         ".agents/skills/areno-debug-runtime/SKILL.md",
         ".agents/skills/areno-serve-eval/SKILL.md",
         ".agents/skills/areno-serve-eval/scripts/eval.py",
+        ".agents/skills/areno-rsi-dataset-prepare/SKILL.md",
+        ".agents/skills/areno-rsi-dataset-prepare/scripts/prepare.py",
     ]:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).touch()
@@ -174,6 +237,13 @@ def resolve_model_ref(model, model_hub):
     Path("resolved").mkdir()
     return "resolved"
 """)
+    (root / "modelscope.py").write_text("""
+from pathlib import Path
+def snapshot_download(ref, *, local_files_only):
+    assert ref == "org/ckpt" and local_files_only is True
+    Path("resolved").mkdir()
+    return "resolved"
+""")
     (cli / "main.py").write_text("""
 import json, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -181,7 +251,9 @@ from pathlib import Path
 def arg(key):
     return sys.argv[sys.argv.index(key) + 1]
 assert sys.argv[1] == "serve" and arg("--host") == "127.0.0.1"
-assert arg("--max-running-prompts") == "1"
+sizes = ["--tp-size", "--world-size", "--max-running-prompts"]
+assert all(sys.argv.count(flag) == 1 for flag in sizes)
+assert [arg(flag) for flag in sizes] == os.environ["EXPECT_SERVE_SIZES"].split()
 assert sys.argv.count("--disable-thinking") == int(os.environ["EXPECT_DISABLE_THINKING"])
 assert arg("--model-path") == str(Path("resolved").resolve())
 assert "ARENO_TRAIN_MAX_UPDATES" not in os.environ
@@ -212,26 +284,17 @@ from pathlib import Path
 agent = Path(os.environ["PI_CODING_AGENT_DIR"])
 assert Path(shutil.which("node")) == agent.parents[3] / ".local/share/pi-node/current/bin/node"
 if sys.argv[1:] == ["--help"]:
-    print("--no-mcp --skill --offline --append-system-prompt")
+    print("--no-mcp --skill --offline --extension")
     sys.exit(0)
 models = json.loads((agent / "models.json").read_text())
 assert models["providers"]["areno"]["baseUrl"] == os.environ["ARENO_TRAIN_URL"] + "/v1"
 assert sys.argv[sys.argv.index("--model")+1] == "areno/policy"
 assert "--disable-thinking" not in sys.argv and sys.argv[sys.argv.index("--thinking")+1] == "off"
-instructions = sys.argv[sys.argv.index("--append-system-prompt") + 1]
-assert "your own weights" in instructions and "checkpoint is already loaded" in instructions
-assert "Never run areno serve or areno train" in instructions
-assert "areno-serve-train (POST /train)" in instructions and "areno-serve-save (POST /save)" in instructions
-assert "Before the first update" in instructions and "fixed held-out set" in instructions
-endpoint = models["providers"]["areno"]["baseUrl"] + "/chat/completions"
-assert f"POST {endpoint}" in instructions and "choices[0].message.content" in instructions
-assert "use areno-serve-eval" in instructions and 'python3 "$ARENO_EVAL_SCRIPT" eval.jsonl' in instructions
-assert instructions.index("use areno-serve-eval") < instructions.index("POST /train") < instructions.index("After every update")
-assert "unchanged scoring and decoding settings" in instructions
-assert "compare with the baseline and previous version" in instructions
-assert os.environ["ARENO_TRAIN_TOKEN"] not in instructions
+assert not {"--tp-size", "--world-size", "--max-running-prompts"}.intersection(sys.argv)
+assert "--append-system-prompt" not in sys.argv and "--system-prompt" not in sys.argv
 skills = Path(sys.argv[sys.argv.index("--skill") + 1])
 assert skills.is_absolute()
+assert Path(os.environ["ARENO_DATASET_SCRIPT"]) == skills / "areno-rsi-dataset-prepare/scripts/prepare.py"
 assert Path(os.environ["ARENO_EVAL_SCRIPT"]) == skills / "areno-serve-eval/scripts/eval.py"
 assert Path(os.environ["ARENO_EVAL_LOG"]) == agent.parent / "eval-results.jsonl"
 assert (skills / "areno-debug-runtime/SKILL.md").is_file()
@@ -247,6 +310,23 @@ else:
     assert not prompt.startswith(b"@")
     assert input() == "follow-up"
     print("interactive response")
+hook = Path(sys.argv[sys.argv.index("--extension")+1])
+assert hook == skills.parents[1] / "scripts/rsi-goal.mjs" and hook.is_file()
+assert "--no-extensions" in sys.argv and "--offline" in sys.argv
+enabled = os.environ["ARENO_RSI_GOAL"] == "1"
+assert ("rsi_goal" in sys.argv[sys.argv.index("--tools")+1].split(",")) == enabled
+if prompt:
+    assert (agent.parent / "prompt.txt").read_bytes() == prompt
+    instructions = prompt.decode()
+else:
+    instructions = (agent / "prefix.txt").read_text()
+assert ("rsi_goal tool" in instructions) == enabled
+if enabled:
+    status = "paused" if b"pause here" in prompt else "reached"
+    (agent.parent / "goal.json").write_text(json.dumps({"status": status}))
+endpoint = models["providers"]["areno"]["baseUrl"] + "/chat/completions"
+assert f"POST {endpoint}" in instructions and "choices[0].message.content" in instructions
+assert os.environ["ARENO_TRAIN_TOKEN"] not in instructions
 (agent.parent / "received.txt").write_bytes(prompt)
 if b"apply update" in prompt:
     adapter = agent.parent/"checkpoints/peft"
@@ -269,6 +349,10 @@ if b"apply update" in prompt:
     goal = tmp_path / "goal.txt"
     prompt = ("@example" if from_file else "--help") + " 中文 $(touch injected)\n"
     prompt += ("apply update" if applied else "do nothing") + "\n\n"
+    if mode == "skill":
+        prompt = "/skill:areno-serve-train Read the training skill"
+    if mode == "paused":
+        prompt = "pause here"
     goal.write_text(prompt)
     env = dict(
         os.environ,
@@ -281,18 +365,26 @@ if b"apply update" in prompt:
         ARENO_VLM_API_KEY="private",
         ARENO_RSI_START_TIMEOUT="5",
         EXPECT_DISABLE_THINKING=str(int(disable_thinking)),
+        EXPECT_SERVE_SIZES="1 8 16" if from_file else "1 1 2",
         TERM="xterm-256color",
     )
-    args = ["bash", str(root / "areno-rsi"), "--no-install", "--ckpt", "org/ckpt"]
+    setup = "--offline" if mode in {"print", "goal", "plain", "paused"} else "--no-install"
+    args = ["bash", str(root / "areno-rsi"), setup, "--ckpt", "org/ckpt"]
+    if from_file:
+        args.extend(["--world-size", "8", "--tp-size", "1", "--max-running-prompts", "16"])
     if mode == "empty":
         prompt = ""
+    elif mode == "goal":
+        args.extend(["--goal", prompt])
     else:
         args.extend(["--prompt-file", str(goal)] if from_file else ["--prompt", prompt])
+    if mode == "plain":
+        args.append("--no-goal")
     if mode == "print":
         args.append("--print")
     if disable_thinking:
         args.append("--disable-thinking")
-    if mode == "pipe":
+    if mode in {"pipe", "goal", "plain", "paused"}:
         result = subprocess.run(args, cwd=tmp_path, env=env, text=True, capture_output=True, timeout=15)
         output = result.stdout
     else:
@@ -308,15 +400,45 @@ if b"apply update" in prompt:
             os.close(slave)
         if mode != "print":
             assert "interactive response" in output, result.stderr
-            if prompt.startswith("@"):
-                prompt = " " + prompt
-    assert result.returncode == 0, result.stderr
+    if mode == "paused":
+        assert result.returncode != 0 and "RSI goal unfinished" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
     assert "[ModelScope] Resolving checkpoint org/ckpt" in output
     assert "[ModelScope] Checkpoint ready at" in output
-    assert "Downloading 1/1" in result.stderr
-    assert bool(list(tmp_path.glob("runs/rsi/run.*/pi.log"))) == (mode in {"print", "pipe"})
-    assert next(tmp_path.glob("runs/rsi/run.*/received.txt")).read_bytes() == prompt.encode()
+    assert ("Downloading 1/1" in result.stderr) == (setup == "--no-install")
+    assert bool(list(tmp_path.glob("runs/rsi/run.*/pi.log"))) == (mode in {"print", "pipe", "goal", "plain", "paused"})
+    run = next(tmp_path.glob("runs/rsi/run.*"))
+    received = (run / "received.txt").read_text()
+    if mode == "empty":
+        assert received == ""
+        instructions = (run / "agent/prefix.txt").read_text()
+    else:
+        if mode == "skill":
+            command, prompt = prompt.split(" ", 1)
+            assert received.startswith(command + " ")
+            received = received.removeprefix(command + " ")
+        instructions, request = received.split("User request\n", 1)
+        assert request == prompt
+    assert instructions.startswith("You are the live model") and "your own weights" in instructions
+    assert "checkpoint is already loaded" in instructions and "Never run areno serve or areno train" in instructions
+    assert "SKILL.md" in instructions
+    names = ["areno-rsi-dataset-prepare", "areno-serve-eval", "areno-serve-train", "areno-serve-save"]
+    positions = [instructions.index(f"{name} skill") for name in names]
+    assert positions == sorted(positions)
+    assert (
+        'python3 "$ARENO_DATASET_SCRIPT" init' in instructions
+        and 'python3 "$ARENO_DATASET_SCRIPT" extend' in instructions
+    )
+    assert "If results fall short" in instructions and "by_category" in instructions
+    assert "Before the first update" in instructions and "fixed held-out set" in instructions
+    assert 'python3 "$ARENO_EVAL_SCRIPT" eval.jsonl' in instructions and "POST /save" in instructions
+    assert positions[1] < instructions.index("POST /train") < instructions.index("After every update")
+    assert "unchanged scoring and decoding settings" in instructions
+    assert "Omit the Bash timeout" in instructions
+    assert "compare with the baseline and previous version" in instructions
     state = json.loads(next(tmp_path.glob("runs/rsi/run.*/result.json")).read_text())
+    assert ("goal" in state) == (mode != "plain")
     assert state["version"] == int(applied)
     if applied and mode in {"print", "pipe"}:
         assert "Held-out scores: v0=0.0000, v1=0.5000" in output

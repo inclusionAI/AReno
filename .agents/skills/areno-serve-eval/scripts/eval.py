@@ -17,7 +17,7 @@ def request(url, path, *, token=None, payload=None):
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    conn = http.client.HTTPConnection(url.hostname, url.port, timeout=3600)
+    conn = http.client.HTTPConnection(url.hostname, url.port, timeout=None)
     try:
         body = json.dumps(payload) if payload is not None else None
         conn.request("POST" if body else "GET", path, body, headers)
@@ -39,6 +39,8 @@ def load_cases(path, custom):
         prompt = case.get("prompt") if isinstance(case, dict) else None
         if not isinstance(prompt, str) or not prompt.strip() or prompt in seen:
             raise SystemExit(f"Line {line} requires a unique nonempty prompt.")
+        if "category" in case and (not isinstance(case["category"], str) or not case["category"].strip()):
+            raise SystemExit(f"Line {line} requires a nonempty category string.")
         if not custom and (not isinstance(case.get("expected"), str) or not case["expected"].strip()):
             raise SystemExit(f"Line {line} requires a nonempty expected string for exact match.")
         cases.append(case)
@@ -56,6 +58,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cases", nargs="?", type=Path, default=Path("eval.jsonl"))
     parser.add_argument("--judge", type=Path, help="Trusted Python file defining score(case, answer) in [0, 1]")
+    parser.add_argument("--if-needed", action="store_true", help="Skip a previously measured version of this suite")
+    parser.add_argument("--expected-version", type=int, help="Require the version returned by the training block")
     args = parser.parse_args()
     url = urlsplit(os.environ.get("ARENO_TRAIN_URL", ""))
     if (
@@ -83,9 +87,14 @@ def main():
     identity = {"pid": start["pid"], "model": start["model"], "suite": fingerprint}
     if records and any(records[0][k] != value for k, value in identity.items()):
         raise SystemExit("Server, held-out cases or judge changed. Keep the original evaluation setup.")
+    if args.expected_version is not None and version != args.expected_version:
+        raise SystemExit("The live version differs from the requested version.")
+    if args.if_needed and records and records[-1]["version"] == version:
+        return
 
     score = runpy.run_path(str(args.judge))["score"] if args.judge else exact_match
     scores = []
+    categories = {}
     for index, case in enumerate(cases, 1):
         payload = {"messages": [{"role": "user", "content": case["prompt"]}], "temperature": 0, "stream": False}
         response = request(url, "/v1/chat/completions", payload=payload)
@@ -96,6 +105,8 @@ def main():
         if not isinstance(value, Real) or not math.isfinite(value) or not 0 <= value <= 1:
             raise SystemExit(f"Invalid score for case {index}. Expected a number in [0, 1].")
         scores.append(float(value))
+        if case.get("category"):
+            categories.setdefault(case["category"], []).append(float(value))
 
     end = request(url, "/train/status", token=token)
     if any(end[key] != start[key] for key in ("pid", "model", "version")):
@@ -103,6 +114,10 @@ def main():
 
     prior = {row["version"]: row["score"] for row in records}
     result = {"version": version, "count": len(scores), "score": sum(scores) / len(scores)}
+    if categories:
+        result["by_category"] = {
+            name: {"count": len(values), "score": sum(values) / len(values)} for name, values in categories.items()
+        }
     for name, key in (("baseline", 0), ("previous", version - 1)):
         if key in prior:
             result[f"delta_vs_{name}"] = result["score"] - prior[key]

@@ -361,8 +361,9 @@ unauthenticated. Keep the credential out of prompts and share it only with trust
        --world-size 1 --tp-size 1 --attn-backend native --lora-rank 8
 
 The server uses one trainable Trainer for chat and training. Allow room for
-gradients, optimizer state and activations. Use CUDA with world size equal
-to TP size, or single-device MLX. Speculative decoding, JEV serving, MLX
+gradients, optimizer state and activations. On CUDA, the number of
+data-parallel replicas is ``world_size / tp_size``. MLX requires a single
+device. Speculative decoding, JEV serving, MLX
 Q4 and MLX QLoRA are excluded. Without a LoRA rank or adapter, the server
 performs full training. The learning rate defaults to 1e-5.
 
@@ -452,13 +453,15 @@ runs ``python -m pip install -e . --no-build-isolation`` in the target
 checkout using the current Python environment. Pip can install or update
 dependencies if the environment does not satisfy AReno's requirements.
 Use ``--dry-run`` to check the remote commit and preview the decision.
-Use ``--no-install`` to skip the remote check and both installations.
+Use ``--offline`` to skip Git checks and both installations. Supply a local
+checkpoint directory or a model ID already cached by the selected hub.
+Use ``--no-install`` to skip the same setup steps while allowing model downloads.
 For a standalone script, set ``ARENO_RSI_SOURCE`` to an existing checkout.
 
 .. code-block:: bash
 
    ./areno-rsi --ckpt Qwen/Qwen3.5-4B \
-     --prompt 'Use areno-serve-train to train yourself on high-precision floating-point division, then save your checkpoint with areno-serve-save.'
+     --prompt 'Train yourself on high-precision floating-point division, then save your checkpoint.'
 
 Pass a local directory or a model ID. Remote checkpoints come from
 ModelScope by default. Use ``--model-hub hf`` for Hugging Face.
@@ -477,19 +480,49 @@ read their results, and send follow-up messages. Use ``--prompt`` or
 in Pi. Press Ctrl+D on an empty input line to exit. Specify any judge,
 training schedule and stopping criteria in the prompt.
 
+Goal mode is on by default. ``--goal TEXT`` is an alias for ``--prompt TEXT``.
+The launcher loads ``scripts/rsi-goal.mjs`` from the selected AReno checkout,
+including in offline mode. No extra Pi package is needed. Use ``--no-goal``
+to disable automatic checks and continuations.
+
+Pi records the criteria once with the ``rsi_goal`` tool. If the user asks
+for a minimum held-out score, Pi records it on a scale from 0 to 1.
+For training, the extension checks the evaluation history against the
+live server, checks the evaluated version and checkpoint, and compares the
+score with any recorded minimum. If evidence is missing, Pi gets another
+turn. A repeated check without progress, a blocker or an interruption
+pauses automatic continuation. Pi handles qualitative criteria and any
+budget in the prompt.
+
+In the terminal, use ``/goal`` to inspect the current goal, ``/goal pause``
+to pause automatic continuation, ``/goal resume`` to resume in the same
+session, or ``/goal TEXT`` to set a new objective while idle. Pausing
+does not cancel an update already submitted to the server.
+
+``areno-rsi`` adds instructions for the dataset preparation, evaluation,
+training and saving skills to your first user message. Pi keeps its
+standard system prompt. A leading ``/skill:`` command still selects a
+skill, and follow-up messages pass through unchanged.
+
 Use ``--print`` to run one prompt and exit. The launcher selects this mode
 automatically when standard input or output is redirected. This mode
-requires a prompt and copies Pi's output to ``pi.log``.
+requires a prompt and copies Pi's output to ``pi.log``. In goal mode an
+unfinished goal returns a nonzero exit code. Inspect ``goal.json`` in
+the run directory for the recorded plan and latest status.
 
 Pass ``--disable-thinking`` to ``areno-rsi`` to forward that flag to
 ``areno serve``. Supported chat templates then receive ``enable_thinking=False``.
 If you omit the flag, the template uses its default. Pi's own
 ``--thinking off`` setting stays unchanged.
 
-The launcher starts a loopback LoRA server with ``--max-running-prompts 1``
-so the KV cache only needs space for one active sequence. Additional
-samples wait for that slot. After an authenticated ``GET /train/status``
-succeeds, Pi starts in a fresh run directory. Both interactive and
+The launcher forwards ``--tp-size``, ``--world-size`` and
+``--max-running-prompts`` to the local LoRA server. Tensor parallelism
+defaults to one device and the prompt limit defaults to two.
+``--world-size`` defaults to ``--tp-size`` and must be divisible by it.
+On CUDA, ``--world-size 8 --tp-size 1`` runs eight data-parallel replicas.
+
+After an authenticated ``GET /train/status`` succeeds, Pi starts in a
+fresh run directory. Both interactive and
 ``--print`` sessions load the skills from the AReno checkout's
 ``.agents/skills`` directory. In an interactive session, send these two
 messages in order. Wait for the training result before sending the second.
@@ -502,13 +535,17 @@ messages in order. Wait for the training result before sending the second.
 
    /skill:areno-serve-save Save the updated checkpoint.
 
-Pi should run ``areno-serve-eval`` before training and after each update.
-To request an evaluation directly, use ``/skill:areno-serve-eval``.
-The skill reads a fixed ``eval.jsonl`` in the session work directory.
-Each line contains a ``prompt`` and an ``expected`` string for exact match.
-A custom Python judge can score other tasks. The launcher prints scores
-and warns about missing versions at exit. See ``eval-results.jsonl`` in
-the run directory for per-case scores and changes from baseline.
+For training, Pi first uses ``areno-rsi-dataset-prepare`` to create
+``train.jsonl`` and ``eval.jsonl`` in the session work directory. Pi runs
+``areno-serve-eval`` before training. The RSI training helper repeats it
+after each update. If scores fall short, Pi can extend ``train.jsonl``
+with new cases for weak categories while keeping ``eval.jsonl`` fixed.
+
+Use ``/skill:areno-serve-eval`` to request an evaluation directly.
+For exact match, each held-out case needs a ``prompt`` and an ``expected``
+string. A custom Python judge can score other tasks. See
+``eval-results.jsonl`` in the run directory for individual scores,
+category averages and changes from baseline.
 
 The save command writes a separate copy of the trained LoRA adapter.
 Use ``/skill:areno-debug-runtime`` to investigate a failure.

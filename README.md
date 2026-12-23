@@ -28,17 +28,17 @@ AReno's mission is to make LLM RL **accessible** for a broad community of resear
 
 ## Recursive self-improvement with `areno-rsi`
 
-Run [`areno-rsi`](areno-rsi) from any directory in Bash or Zsh. It serves your checkpoint locally with AReno and sends your prompt to [Pi](https://pi.dev/). Ask Pi to use [areno-serve-train](.agents/skills/areno-serve-train/SKILL.md) to update the model serving its own requests, then [areno-serve-save](.agents/skills/areno-serve-save/SKILL.md) to save the trained LoRA adapter. The base checkpoint stays unchanged.
+Run [`areno-rsi`](areno-rsi) from any directory in Bash or Zsh. It serves your checkpoint locally and adds the AReno skill instructions to your first message to [Pi](https://pi.dev/). Pi uses the [areno-serve-train](.agents/skills/areno-serve-train/SKILL.md) skill to update the model serving its own requests and the [areno-serve-save](.agents/skills/areno-serve-save/SKILL.md) skill to save the trained LoRA adapter. The base checkpoint stays unchanged.
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/inclusionAI/AReno/main/areno-rsi) \
   --ckpt Qwen/Qwen3.5-9B \
-  --prompt 'Use areno-serve-train to train yourself on high-precision floating-point division, then save your checkpoint with areno-serve-save.'
+  --prompt 'Train yourself on high-precision floating-point division, then save your checkpoint.'
 ```
 
-Pi uses [areno-serve-eval](.agents/skills/areno-serve-eval/SKILL.md) to measure a baseline and check each update. At exit, the launcher reports scores and flags missing evaluations.
+Pi first uses [areno-rsi-dataset-prepare](.agents/skills/areno-rsi-dataset-prepare/SKILL.md) to prepare training data and a fixed held-out set. [areno-serve-eval](.agents/skills/areno-serve-eval/SKILL.md) scores the live model before training and after each update. If scores fall short, Pi can add training examples for weak categories.
 
-Pi stays open for follow-ups in a terminal. Use `--print` to run once and exit. See [RSI in Concepts](https://asystem-ai.io/docs/areno/concepts/rsi.html) ([source](docs/concepts/rsi.rst)) for feedback, evaluation, and checkpoints.
+Goal mode is on by default. The bundled [Pi extension](scripts/rsi-goal.mjs) checks the live version, held-out results and saved adapter before accepting a training goal. Use `/goal` to inspect progress, `--no-goal` for a regular session or `--print` to exit after the run. See [RSI in Concepts](https://asystem-ai.io/docs/areno/concepts/rsi.html) ([source](docs/concepts/rsi.rst)).
 
 ## Agent skills
 

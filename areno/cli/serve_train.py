@@ -31,8 +31,10 @@ def build_trainer(
     lr = float(os.environ.get("ARENO_TRAIN_LR", "1e-5"))
     if not math.isfinite(lr) or lr <= 0:
         raise ValueError("ARENO_TRAIN_LR must be finite and positive")
-    if world_size != tp_size or backend not in (BackendType.CUDA, MLX):
-        raise ValueError("online training requires CUDA or MLX with one data-parallel replica")
+    if backend not in (BackendType.CUDA, MLX):
+        raise ValueError("online training requires CUDA or MLX")
+    if tp_size < 1 or world_size < 1 or world_size % tp_size:
+        raise ValueError("--world-size must be a positive multiple of --tp-size")
     common = dict(
         model_path=model_path,
         base_model_name_or_path=base_model,
@@ -42,7 +44,7 @@ def build_trainer(
         optimizer={"lr": lr},
     )
     if backend == MLX:
-        if world_size != 1 or (lora and lora.qlora):
+        if world_size != 1 or tp_size != 1 or (lora and lora.qlora):
             raise ValueError("online MLX training requires one device and unquantized weights")
         config = MlxConfig(**common, keep_rollout_state=False)
     else:
