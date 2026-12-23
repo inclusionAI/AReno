@@ -126,7 +126,7 @@ fi
 if ((dry)); then
   printf 'python=%s pi=auto interactive=%s hub=%s ckpt=%s\n' "$python" "$interactive" "$hub" "$ckpt"
   if ((need_pip)); then printf 'python -m pip install -e . --no-build-isolation\n'; fi
-  printf 'resolve checkpoint -> areno serve --max-running-prompts 1 (localhost, LoRA) -> Pi (user prompt, areno-serve-train available)\n'
+  printf 'resolve checkpoint -> areno serve --max-running-prompts 1 (localhost, LoRA) -> Pi (AReno repository skills)\n'
   exit 0
 fi
 root=$(cd "$root" && pwd -P) || die "set ARENO_RSI_SOURCE to an AReno checkout"
@@ -134,8 +134,8 @@ mkdir -p "$output"
 run=$(mktemp -d "$(cd "$output" && pwd -P)/run.XXXXXXXX")
 mkdir "$run"/{agent,home,work,checkpoints}
 printf 'AReno RSI run: %s\n' "$run"
-skill="$root/.agents/skills/areno-serve-train"
-[[ -f "$skill/SKILL.md" && -f "$root/areno/cli/serve_train.py" ]] || die "use the AReno checkout containing /train and areno-serve-train"
+skills_dir="$root/.agents/skills"
+[[ -f "$skills_dir/areno-serve-train/SKILL.md" && -f "$root/areno/cli/serve_train.py" ]] || die "use the AReno checkout containing /train and areno-serve-train"
 
 # Pi's managed launcher normally finds its own Node via HOME. Pi runs with
 # a private HOME below, so keep the original runtime discoverable on PATH.
@@ -148,7 +148,7 @@ pi_ready() {
   local help
   [[ -x "$1" ]] || return 1
   help=$(env -i PATH="$PATH" HOME="$run/home" PI_CODING_AGENT_DIR="$run/agent" PI_OFFLINE=1 "$1" --help 2>/dev/null) || return 1
-  [[ "$help" = *--no-mcp* && "$help" = *--skill* && "$help" = *--offline* ]]
+  [[ "$help" = *--no-mcp* && "$help" = *--skill* && "$help" = *--offline* && "$help" = *--append-system-prompt* ]]
 }
 
 install_pi() {
@@ -305,16 +305,23 @@ PY
 printf 'Waiting for %s (log %s/serve.log)\n' "$ARENO_TRAIN_URL" "$run"
 status ready
 printf '%s' "$goal" > "$run/prompt.txt"
+# Keep session instructions ahead of the user message without changing Pi slash commands.
+rsi_prompt='You are the live model serving this AReno session. Training updates your own weights for your next reply.
+The checkpoint is already loaded. Never ask for a checkpoint path, download weights or reload the model.
+Never run areno serve or areno train, restart the server or launch a separate training job.
+When asked to train, use areno-serve-train (POST /train). To save, use areno-serve-save (POST /save).
+Both skills use the existing ARENO_TRAIN_URL and ARENO_TRAIN_TOKEN. Never reveal the token.'
 run_pi() (
   cd "$run/work"
+  # Keep the training helper's default path while Pi discovers the whole collection.
   exec env -i PATH="$PATH" LANG="${LANG:-C}" TMPDIR="${TMPDIR:-/tmp}" \
     TERM="${TERM:-xterm-256color}" COLORTERM="${COLORTERM:-}" \
     HOME="$run/home" PI_CODING_AGENT_DIR="$run/agent" PI_OFFLINE=1 \
     ARENO_TRAIN_URL="$ARENO_TRAIN_URL" ARENO_TRAIN_TOKEN="$ARENO_TRAIN_TOKEN" \
-    SKILL_DIR="$skill" NO_PROXY=127.0.0.1,localhost CUDA_VISIBLE_DEVICES="" \
+    SKILL_DIR="$skills_dir/areno-serve-train" NO_PROXY=127.0.0.1,localhost CUDA_VISIBLE_DEVICES="" \
     "$pi" --offline --no-session --no-extensions --no-mcp --no-context-files \
-    --no-prompt-templates --no-approve --tools read,bash,write --skill "$skill" \
-    --model areno/policy --thinking off "$@"
+    --no-prompt-templates --no-approve --tools read,bash,write --skill "$skills_dir" \
+    --append-system-prompt "$rsi_prompt" --model areno/policy --thinking off "$@"
 )
 if ((interactive)); then
   # Pi needs both terminal descriptors. Even after --, @ starts a file argument.

@@ -8,6 +8,7 @@ import math
 import os
 import secrets
 from collections import OrderedDict
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -71,6 +72,10 @@ class SampleRequest(Payload):
 class ScoredGroup(Payload):
     group_id: str = Field(min_length=1, max_length=64)
     rewards: list[Annotated[float, Field(ge=-1e6, le=1e6)]] = Field(min_length=2, max_length=16)
+
+
+class SaveRequest(Payload):
+    expected_version: int | None = Field(default=None, ge=0)
 
 
 class Block(Payload):
@@ -165,23 +170,57 @@ class Training:
             raise HTTPException(422, "all groups have constant rewards; no learning signal")
         return rows
 
-    async def update(self, block: SupervisedBlock | PolicyBlock):
+    async def _write_checkpoint(self) -> str:
+        path = Path(self.directory) / f"step-{self.version}-{uuid4().hex}"
+        self.checkpoint = await asyncio.to_thread(self.trainer.save_checkpoint, str(path))
+        return self.checkpoint
+
+    @asynccontextmanager
+    async def _pause_rollouts(self):
         state = self.state
+        state.rollout_session_started = False
         try:
-            if self.limit and self.version >= self.limit:
-                raise HTTPException(409, "training update limit reached")
-            if block.save and not self.directory:
-                raise HTTPException(422, "set ARENO_TRAIN_DIR on the server to allow checkpoints")
-            await asyncio.gather(*state.active_tasks, return_exceptions=True)
-            rows = self.rows(block)
-            loss_fn = get_algorithm(block.algo).default_loss_fn
-            self.groups.clear()
-            state.rollout_session_started = False
+            await state.engine.end_rollout_session_async()
+        except Exception:
+            state.closing = True
+            raise
+        try:
+            yield
+        finally:
             try:
-                await state.engine.end_rollout_session_async()
-            except Exception:
+                await state.engine.begin_rollout_session_async()
+                state.rollout_session_started = True
+            except Exception as exc:
                 state.closing = True
-                raise
+                logger.exception("Cannot reopen rollout session")
+                raise HTTPException(503, "rollout restart failed; restart the server") from exc
+
+    async def run_exclusive(self, block: SupervisedBlock | PolicyBlock | SaveRequest):
+        try:
+            if not isinstance(block, SaveRequest) and self.limit and self.version >= self.limit:
+                raise HTTPException(409, "training update limit reached")
+            if (isinstance(block, SaveRequest) or block.save) and not self.directory:
+                raise HTTPException(422, "set ARENO_TRAIN_DIR on the server to allow checkpoints")
+            await asyncio.gather(*self.state.active_tasks, return_exceptions=True)
+            if isinstance(block, SaveRequest):
+                if block.expected_version is not None and block.expected_version != self.version:
+                    raise HTTPException(409, "model version changed; check /train/status")
+                async with self._pause_rollouts():
+                    try:
+                        return {"version": self.version, "checkpoint": await self._write_checkpoint()}
+                    except Exception as exc:
+                        logger.exception("Failed to save the serving model")
+                        raise HTTPException(500, "checkpoint failed; check server log") from exc
+
+            return await self._update(block)
+        finally:
+            self.state.admission.release()
+
+    async def _update(self, block: SupervisedBlock | PolicyBlock):
+        rows = self.rows(block)
+        loss_fn = get_algorithm(block.algo).default_loss_fn
+        self.groups.clear()
+        async with self._pause_rollouts():
             try:
                 metrics = await asyncio.to_thread(self.trainer.train, rows, loss_fn, mini_bs=block.mini_bs)
                 self.version += 1
@@ -193,10 +232,8 @@ class Training:
                 }
                 self.checkpoint = None
                 if block.save or self.autosave:
-                    path = Path(self.directory) / f"step-{self.version}-{uuid4().hex}"
                     try:
-                        result["checkpoint"] = await asyncio.to_thread(self.trainer.save_checkpoint, str(path))
-                        self.checkpoint = result["checkpoint"]
+                        result["checkpoint"] = await self._write_checkpoint()
                     except Exception:
                         logger.exception("Failed to save the applied online update")
                         result["checkpoint_error"] = "update applied but checkpoint failed; check server log"
@@ -204,16 +241,6 @@ class Training:
             except Exception as exc:
                 logger.exception("Online training failed")
                 raise HTTPException(500, "update failed; weights may have changed, inspect before retrying") from exc
-            finally:
-                try:
-                    await state.engine.begin_rollout_session_async()
-                    state.rollout_session_started = True
-                except Exception as exc:
-                    state.closing = True
-                    logger.exception("Cannot reopen rollout session")
-                    raise HTTPException(503, "rollout restart failed; restart the server") from exc
-        finally:
-            state.admission.release()
 
 
 def install_training(app, state, trainer, token):
@@ -241,15 +268,22 @@ def install_training(app, state, trainer, token):
         task = await state.admit(training.sample, request)
         return await asyncio.shield(task)
 
-    @app.post("/train", dependencies=[Depends(authenticate)])
-    async def train(block: Annotated[SupervisedBlock | PolicyBlock, Body(discriminator="algo")]):
+    async def submit(block: SupervisedBlock | PolicyBlock | SaveRequest):
         # Enter the FIFO in this request, before a later reader can slip past.
         # Transfer release to the shielded task so disconnect cannot interrupt a write.
         await state.admission.acquire()
         if state.closing:
             state.admission.release()
             raise HTTPException(503, "server is shutting down")
-        task = asyncio.create_task(training.update(block))
+        task = asyncio.create_task(training.run_exclusive(block))
         state.training_tasks.add(task)
         task.add_done_callback(state.training_tasks.discard)
         return await asyncio.shield(task)
+
+    @app.post("/train", dependencies=[Depends(authenticate)])
+    async def train(block: Annotated[SupervisedBlock | PolicyBlock, Body(discriminator="algo")]):
+        return await submit(block)
+
+    @app.post("/save", dependencies=[Depends(authenticate)])
+    async def save(request: SaveRequest | None = None):
+        return await submit(request or SaveRequest())

@@ -348,10 +348,10 @@ Blocking updates on a live chat server
 --------------------------------------
 
 Set a secret ``ARENO_TRAIN_TOKEN`` before starting the process to register
-``POST /train`` and ``POST /train/rollout``. Without it both routes are
-absent. Bind to loopback and send ``Authorization: Bearer <token>`` on both
-routes. Ordinary chat stays unauthenticated. Keep the credential out of
-prompts and share it only with trusted clients.
+``POST /train``, ``POST /train/rollout``, ``POST /save`` and ``GET /train/status``.
+Without it these routes are absent. Bind to loopback and send
+``Authorization: Bearer <token>`` on each of these routes. Ordinary chat stays
+unauthenticated. Keep the credential out of prompts and share it only with trusted clients.
 
 .. code-block:: bash
 
@@ -403,6 +403,21 @@ Both modes default to ``mini_bs=1`` and ``save=false``. Saved checkpoints
 use unique paths under the server's ``ARENO_TRAIN_DIR``. A
 ``checkpoint_error`` means the in-memory update succeeded but saving failed.
 
+To save the current weights after evaluation or retry a failed checkpoint,
+send ``POST /save`` with an empty body or ``{}``. To save only the version you
+evaluated, include its number in the request.
+
+.. code-block:: json
+
+   {"expected_version": 3}
+
+Saving waits in the same queue as training. If the version has changed
+by the time the request runs, the server returns HTTP 409. A successful
+save returns ``version`` and ``checkpoint`` and updates ``GET /train/status``.
+It preserves the version, update budget and sampled groups. The server
+chooses a fresh path under ``ARENO_TRAIN_DIR`` and writes a PEFT adapter
+for LoRA or a native checkpoint for full training.
+
 Updates take effect immediately. Versions and unsaved weights are local
 to this process. There is no automatic rollback. Disconnecting does not
 abort a running update. Inspect the server before retrying an interrupted
@@ -415,8 +430,8 @@ stops admitting work and requires a restart.
 Running Pi with areno-rsi
 -------------------------
 
-See :doc:`../concepts/rsi` for an example of choosing training data and
-measuring whether an update helped.
+See :doc:`../concepts/rsi` for how Pi uses feedback to train and evaluate
+the model serving its own requests.
 
 From this checkout, use a trusted tool-calling model and a concrete goal.
 The launcher needs Bash, Git, Python 3.10+, curl and a CUDA or Apple Silicon host.
@@ -442,8 +457,8 @@ For a standalone script, set ``ARENO_RSI_SOURCE`` to an existing checkout.
 
 .. code-block:: bash
 
-   ./areno-rsi --ckpt Qwen/Qwen3-4B \
-     --prompt 'Make ten short arithmetic exercises and check answers with Python. Train one SFT block on eight, then evaluate the two held-out exercises.'
+   ./areno-rsi --ckpt Qwen/Qwen3.5-4B \
+     --prompt 'Use areno-serve-train to train yourself on high-precision floating-point division, then save your checkpoint with areno-serve-save.'
 
 Pass a local directory or a model ID. Remote checkpoints come from
 ModelScope by default. Use ``--model-hub hf`` for Hugging Face.
@@ -451,7 +466,7 @@ To start an interactive session with the default provider, run
 
 .. code-block:: bash
 
-   ./areno-rsi --ckpt Qwen/Qwen3-4B
+   ./areno-rsi --ckpt Qwen/Qwen3.5-4B
 
 The terminal shows the selected provider, download progress from its SDK,
 and the resolved checkpoint directory. A cached model may need no download.
@@ -460,8 +475,7 @@ In a terminal, Pi opens its interactive interface. You can watch tool calls,
 read their results, and send follow-up messages. Use ``--prompt`` or
 ``--prompt-file goal.txt`` to send the first message automatically, or type it
 in Pi. Press Ctrl+D on an empty input line to exit. Specify any judge,
-training schedule and stopping criteria in the prompt. The training skill
-is available for Pi to use as needed.
+training schedule and stopping criteria in the prompt.
 
 Use ``--print`` to run one prompt and exit. The launcher selects this mode
 automatically when standard input or output is redirected. This mode
@@ -469,9 +483,24 @@ requires a prompt and copies Pi's output to ``pi.log``.
 
 The launcher starts a loopback LoRA server with ``--max-running-prompts 1``
 so the KV cache only needs space for one active sequence. Additional
-samples wait for that slot. The launcher waits for authenticated
-``GET /train/status``, and starts Pi in a fresh run directory with the
-``areno-serve-train`` skill. Chat requests with ``stream=true`` get buffered
+samples wait for that slot. After an authenticated ``GET /train/status``
+succeeds, Pi starts in a fresh run directory. Both interactive and
+``--print`` sessions load the skills from the AReno checkout's
+``.agents/skills`` directory. In an interactive session, send these two
+messages in order. Wait for the training result before sending the second.
+
+.. code-block:: text
+
+   /skill:areno-serve-train Train yourself on high-precision floating-point division.
+
+.. code-block:: text
+
+   /skill:areno-serve-save Save the updated checkpoint.
+
+The second command saves a separate copy of the trained LoRA adapter.
+Use ``/skill:areno-debug-runtime`` to investigate a failure.
+
+Chat requests with ``stream=true`` get buffered
 OpenAI-compatible SSE events after generation, including tool calls.
 Pi has local shell access. The private configuration and work directory
 do not sandbox filesystem or network access. Run untrusted tasks in an
