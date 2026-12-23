@@ -137,6 +137,9 @@ printf 'AReno RSI run: %s\n' "$run"
 skills_dir="$root/.agents/skills"
 [[ -f "$skills_dir/areno-serve-train/SKILL.md" && -f "$root/areno/cli/serve_train.py" ]] || die "use the AReno checkout containing /train and areno-serve-train"
 
+eval_script="$skills_dir/areno-serve-eval/scripts/eval.py"
+[[ -f "$eval_script" ]] || die "use the AReno checkout containing areno-serve-eval"
+
 # Pi's managed launcher normally finds its own Node via HOME. Pi runs with
 # a private HOME below, so keep the original runtime discoverable on PATH.
 [[ "$cache" = /* ]] || cache="$PWD/$cache"
@@ -292,6 +295,22 @@ if mode == "ready":
     (run / "agent/models.json").write_text(json.dumps({"providers": {"areno": provider}}))
 else:
     (run / "result.json").write_text(json.dumps(state, indent=2))
+    history = run / "eval-results.jsonl"
+    scores = {}
+    if history.is_file():
+        try:
+            for line in history.read_text(encoding="utf-8").splitlines():
+                row = json.loads(line)
+                if row["pid"] == pid and row["model"] == state["model"]:
+                    scores[int(row["version"])] = float(row["score"])
+        except (OSError, ValueError, TypeError, KeyError):
+            print("Warning: could not read all evaluation results", file=sys.stderr)
+    if scores:
+        print("Held-out scores: " + ", ".join(f"v{v}={scores[v]:.4f}" for v in sorted(scores)))
+    if state["version"]:
+        missing = [str(v) for v in range(state["version"] + 1) if v not in scores]
+        if missing:
+            print("Warning: no areno-serve-eval result for version(s) " + ", ".join(missing), file=sys.stderr)
     files = ("adapter_model.safetensors", "adapter_config.json")
     if not state["version"]:
         sys.exit(0)
@@ -306,18 +325,20 @@ printf 'Waiting for %s (log %s/serve.log)\n' "$ARENO_TRAIN_URL" "$run"
 status ready
 printf '%s' "$goal" > "$run/prompt.txt"
 # Keep session instructions ahead of the user message without changing Pi slash commands.
-rsi_prompt='You are the live model serving this AReno session. Training updates your own weights for your next reply.
+rsi_prompt=$(cat <<EOF
+You are the live model serving this AReno session. Training updates your own weights for your next reply.
 The checkpoint is already loaded. Never ask for a checkpoint path, download weights or reload the model.
 Never run areno serve or areno train, restart the server or launch a separate training job.
-When asked to train, use areno-serve-train (POST /train). To save, use areno-serve-save (POST /save).
-Before the first update, evaluate the live model on a fixed held-out set and record the baseline. Keep these cases out of training.
-For each evaluation case, query yourself with a fresh POST '"$ARENO_TRAIN_URL"'/v1/chat/completions using JSON:
-{"messages":[{"role":"user","content":"<question>"}],"temperature":0,"stream":false}
-Replace <question> with the task input. Omit chat history, tools, reference answers and the training token.
-Score the returned choices[0].message.content against the reference or judge outside the request.
-After every update, including the last, re-evaluate the same set with unchanged scoring and decoding settings before continuing.
-Report each model version and score, compare with the baseline and previous version, and flag regressions. If evaluation fails, pause training and report why.
-Both skills use the existing ARENO_TRAIN_URL and ARENO_TRAIN_TOKEN. Never reveal the token.'
+When asked to train, follow this sequence.
+Before the first update, use areno-serve-eval. Write a fixed held-out set to eval.jsonl, one {"prompt":"...","expected":"..."} per line. Keep it out of training.
+Run python3 "\$ARENO_EVAL_SCRIPT" eval.jsonl in Bash. Wait for a recorded baseline before calling /train. For custom scoring use --judge as described in areno-serve-eval.
+Train with areno-serve-train (POST /train). After every update, including the last, run the same evaluation command again with unchanged scoring and decoding settings.
+To save the evaluated weights, use areno-serve-save (POST /save).
+Report the measured score for each version, compare with the baseline and previous version, and flag regressions. If evaluation fails, pause training and report why.
+The helper sends each question separately to POST $ARENO_TRAIN_URL/v1/chat/completions and scores choices[0].message.content.
+Use the existing ARENO_TRAIN_URL and ARENO_TRAIN_TOKEN. Never reveal the token.
+EOF
+)
 run_pi() (
   cd "$run/work"
   # Keep the training helper's default path while Pi discovers the whole collection.
@@ -325,6 +346,7 @@ run_pi() (
     TERM="${TERM:-xterm-256color}" COLORTERM="${COLORTERM:-}" \
     HOME="$run/home" PI_CODING_AGENT_DIR="$run/agent" PI_OFFLINE=1 \
     ARENO_TRAIN_URL="$ARENO_TRAIN_URL" ARENO_TRAIN_TOKEN="$ARENO_TRAIN_TOKEN" \
+    ARENO_EVAL_SCRIPT="$eval_script" ARENO_EVAL_LOG="$run/eval-results.jsonl" \
     SKILL_DIR="$skills_dir/areno-serve-train" NO_PROXY=127.0.0.1,localhost CUDA_VISIBLE_DEVICES="" \
     "$pi" --offline --no-session --no-extensions --no-mcp --no-context-files \
     --no-prompt-templates --no-approve --tools read,bash,write --skill "$skills_dir" \

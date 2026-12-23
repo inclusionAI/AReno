@@ -497,7 +497,15 @@ messages in order. Wait for the training result before sending the second.
 
    /skill:areno-serve-save Save the updated checkpoint.
 
-The second command saves a separate copy of the trained LoRA adapter.
+Pi should run ``areno-serve-eval`` before training and after each update.
+To request an evaluation directly, use ``/skill:areno-serve-eval``.
+The skill reads a fixed ``eval.jsonl`` in the session work directory.
+Each line contains a ``prompt`` and an ``expected`` string for exact match.
+A custom Python judge can score other tasks. The launcher prints scores
+and warns about missing versions at exit. See ``eval-results.jsonl`` in
+the run directory for per-case scores and changes from baseline.
+
+The save command writes a separate copy of the trained LoRA adapter.
 Use ``/skill:areno-debug-runtime`` to investigate a failure.
 
 Chat requests with ``stream=true`` get buffered
