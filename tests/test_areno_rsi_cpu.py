@@ -1,0 +1,126 @@
+"""Exercise the Bash bootstrap with a disposable CLI and no network services beyond loopback."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+LAUNCHER = Path(__file__).resolve().parents[1] / "areno-rsi"
+
+
+def test_rsi_dry_run(tmp_path):
+    result = subprocess.run(
+        ["bash", str(LAUNCHER), "--dry-run", "--ckpt", "a/b", "--prompt", "hello"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "a/b" in result.stdout and not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("applied", [True, False])
+def test_rsi_launch_and_check_real_status(tmp_path, applied):
+    root = tmp_path / "source with spaces"
+    cli = root / "areno/cli"
+    cli.mkdir(parents=True)
+    shutil.copy(LAUNCHER, root)
+    for name in [
+        "areno/__init__.py",
+        "areno/cli/__init__.py",
+        "areno/cli/serve_train.py",
+        ".agents/skills/areno-serve-train/SKILL.md",
+    ]:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).touch()
+    (cli / "model_refs.py").write_text("""
+from pathlib import Path
+def resolve_model_ref(model, model_hub):
+    assert (model, model_hub) == ("org/ckpt", "modelscope")
+    Path("resolved").mkdir()
+    return "resolved"
+""")
+    (cli / "main.py").write_text("""
+import json, os, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+def arg(key):
+    return sys.argv[sys.argv.index(key) + 1]
+assert sys.argv[1] == "serve" and arg("--host") == "127.0.0.1"
+assert arg("--model-path") == str(Path("resolved").resolve())
+assert os.environ["ARENO_TRAIN_MAX_UPDATES"] == "2"
+ckpt = Path(os.environ["ARENO_TRAIN_DIR"]) / "peft"
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        assert self.path == "/train/status"
+        assert self.headers["Authorization"] == "Bearer " + os.environ["ARENO_TRAIN_TOKEN"]
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(dict(pid=os.getpid(), model=arg("--model-path"), context=32768,
+            version=int(ckpt.exists()), checkpoint=str(ckpt) if ckpt.exists() else None)).encode())
+HTTPServer(("127.0.0.1", int(arg("--port"))), Handler).serve_forever()
+""")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "node").write_text("#!/bin/sh\nexit 0\n")
+    (bin_dir / "pi").write_text(
+        f"#!{sys.executable}\n"
+        + """
+import os, sys, json
+from pathlib import Path
+agent = Path(os.environ["PI_CODING_AGENT_DIR"])
+models = json.loads((agent / "models.json").read_text())
+assert models["providers"]["areno"]["baseUrl"] == os.environ["ARENO_TRAIN_URL"] + "/v1"
+assert sys.argv[sys.argv.index("--model")+1] == "areno/policy"
+assert Path(os.environ["SKILL_DIR"], "SKILL.md").is_file()
+assert not os.getenv("HF_TOKEN") and not os.getenv("ARENO_VLM_API_KEY")
+assert "/skill:areno-serve-train" in sys.argv[-1] and "$(touch injected)" in sys.argv[-1]
+if "apply update" in sys.argv[-1]:
+    adapter = agent.parent/"checkpoints/peft"
+    adapter.mkdir()
+    (adapter/"adapter_config.json").touch()
+    (adapter/"adapter_model.safetensors").touch()
+"""
+    )
+    for cmd in bin_dir.iterdir():
+        cmd.chmod(0o700)
+    goal = tmp_path / "goal.txt"
+    goal.write_text("中文 $(touch injected)\n" + ("apply update" if applied else "do nothing"))
+    env = dict(
+        os.environ,
+        PYTHON=sys.executable,
+        PATH=f"{bin_dir}:{os.environ['PATH']}",
+        HF_TOKEN="private",
+        ARENO_VLM_API_KEY="private",
+        ARENO_RSI_START_TIMEOUT="5",
+    )
+    result = subprocess.run(
+        [
+            "bash",
+            str(root / "areno-rsi"),
+            "--no-install",
+            "--model-hub",
+            "modelscope",
+            "--ckpt",
+            "org/ckpt",
+            "--updates",
+            "2",
+            "--prompt-file",
+            str(goal),
+        ],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=15,
+    )
+    assert (result.returncode == 0) == applied, result.stderr
+    state = json.loads(next(tmp_path.glob("runs/rsi/run.*/result.json")).read_text())
+    assert state["version"] == int(applied)
+    assert not list(tmp_path.rglob("injected"))
+    with pytest.raises(ProcessLookupError):
+        os.kill(state["pid"], 0)

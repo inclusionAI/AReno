@@ -7,7 +7,7 @@ Inference CLI reference
 
 Start an OpenAI-compatible HTTP server backed by the native AReno runtime.
 The server exposes ``/v1/chat/completions``, accepts standard chat-completion
-``tools`` fields, and keeps one rollout session open for the process lifetime
+``tools`` fields, and normally keeps one rollout session open for the process lifetime
 so rollout and scheduler state can be reused across requests. Linux selects
 CUDA; Apple Silicon selects MLX.
 
@@ -341,3 +341,110 @@ Help
 .. code-block:: bash
 
    areno serve --help
+
+Blocking updates on a live chat server
+--------------------------------------
+
+Set a secret ``ARENO_TRAIN_TOKEN`` before starting the process to register
+``POST /train`` and ``POST /train/rollout``. Without it both routes are
+absent. Bind to loopback and send ``Authorization: Bearer <token>`` on both
+routes. Ordinary chat stays unauthenticated. Keep the credential out of
+prompts and share it only with trusted clients.
+
+.. code-block:: bash
+
+   export ARENO_TRAIN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+   ARENO_TRAIN_LR=1e-5 ARENO_TRAIN_DIR=./checkpoints \
+     areno serve --model-path "$MODEL" --host 127.0.0.1 --port 8000 \
+       --world-size 1 --tp-size 1 --attn-backend native --lora-rank 8
+
+The server uses one trainable Trainer for chat and training. Allow room for
+gradients, optimizer state and activations. Use CUDA with world size equal
+to TP size, or single-device MLX. Speculative decoding, JEV serving, MLX
+Q4 and MLX QLoRA are excluded. Without a LoRA rank or adapter, the server
+performs full training. The learning rate defaults to 1e-5.
+
+A training block queues for exclusive access. Earlier generations finish,
+including those whose clients disconnected. Later generations wait. The
+server closes the rollout session, accumulates all microbatches into one
+optimizer update, optionally saves, reopens the session and returns the
+version, algorithm, row count and metrics. Concurrent blocks run serially.
+Health checks remain available. No judge, tool or nested generation runs
+inside the exclusive phase.
+
+For supervised text, submit one to 64 prompt/response pairs to ``POST /train``.
+
+.. code-block:: json
+
+   {"algo":"sft","examples":[{"prompt":"What is 3 + 4?","response":"7"}],"mini_bs":1,"save":true}
+
+For GRPO or GSPO, call ``POST /train/rollout`` first. Each prompt is a text
+generation prompt. This samples 2 to 16 completions and keeps token IDs
+and behavior log probabilities on the server.
+
+.. code-block:: json
+
+   {"prompt":"Draw a red circle in SVG.","n":3,"max_tokens":512}
+
+The response contains ``group_id``, ``version`` and ordered ``completions``.
+Score them externally, then send ``POST /train`` with one finite reward per
+completion in the original order. Replace the example ID with the real ID.
+
+.. code-block:: json
+
+   {"algo":"grpo","groups":[{"group_id":"returned-id","rewards":[0.9,0.5,0.0]}]}
+
+Use ``gspo`` for sequence-level ratios. Only the latest 16 groups are retained.
+All expire when an update starts. HTTP 409 means sample again. A group
+with identical scores is skipped. An entirely flat block returns HTTP 422.
+Both modes default to ``mini_bs=1`` and ``save=false``. Saved checkpoints
+use unique paths under the server's ``ARENO_TRAIN_DIR``. A
+``checkpoint_error`` means the in-memory update succeeded but saving failed.
+
+Updates take effect immediately. Versions and unsaved weights are local
+to this process. There is no automatic rollback. Disconnecting does not
+abort a running update. Inspect the server before retrying an interrupted
+request or HTTP 500. If the rollout session cannot restart, the server
+stops admitting work and requires a restart.
+
+
+Running Pi with areno-rsi
+-------------------------
+
+From this checkout, use a trusted tool-calling model and a concrete goal.
+A standalone copy of ``areno-rsi`` clones the ``rsi`` branch on first use.
+Set ``ARENO_RSI_SOURCE`` to use an existing checkout with the training routes.
+The launcher needs Bash, Python 3.10+, npm and a CUDA or Apple Silicon host
+prepared for the AReno installer. It caches a virtual environment and Pi
+1.2.0 under ``ARENO_RSI_HOME`` (default ``~/.cache/areno-rsi``), installing a
+private Node 22.19 runtime if necessary. Use ``--no-install`` to reuse
+``PYTHON`` and Pi on PATH. Use ``--dry-run`` to inspect the plan.
+
+.. code-block:: bash
+
+   ./areno-rsi --ckpt Qwen/Qwen3-4B --model-hub hf \
+     --prompt 'Make ten short arithmetic exercises and check answers with Python. Train one SFT block on eight, then evaluate the two held-out exercises.'
+
+Pass a local directory, or a model ID from Hugging Face or ModelScope
+(``--model-hub modelscope``). Use ``--prompt-file goal.txt`` for a longer
+instruction. For a visual judge, set ``ARENO_VLM_BASE_URL`` and the optional
+``ARENO_VLM_API_KEY`` before passing ``--judge-model NAME``. This gives the
+agent access to the judge credential and endpoint. Pi must implement
+the task-specific grading and verification. No visual judge runs by default.
+
+The launcher starts a loopback LoRA server, waits for authenticated
+``GET /train/status``, and starts Pi in a fresh run directory with the
+``areno-serve-train`` skill. Chat requests with ``stream=true`` get buffered
+OpenAI-compatible SSE events after generation, including tool calls.
+Pi has local shell access. The private configuration and work directory
+do not sandbox filesystem or network access. Run untrusted tasks in an
+isolated environment.
+
+Each invocation sets ``ARENO_TRAIN_AUTOSAVE=1`` and limits updates via
+``ARENO_TRAIN_MAX_UPDATES`` (one by default for the launcher, configurable
+with ``--updates N``). Outside the launcher, the defaults are no autosave
+and no update limit. The launcher checks the server's reported version
+and saved PEFT files, then stops its server. It exits nonzero if no update
+was saved. Check ``runs/rsi/run.*/result.json``, ``pi.log`` and ``serve.log``.
+A saved update does not establish a quality gain. Use ``--adapter PATH``
+with the same base model to continue from a saved adapter.

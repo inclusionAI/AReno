@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# Bootstrap a trainable AReno server and run one local Pi session.
+set -euo pipefail
+umask 077
+
+usage() {
+  cat <<'HELP'
+Usage: ./areno-rsi --ckpt PATH_OR_REPO --prompt 'learning goal'
+       ./areno-rsi --ckpt PATH_OR_REPO --prompt-file goal.txt
+Options:
+  --model-hub hf|modelscope    Source for remote checkpoints (default hf)
+  --adapter PATH               Continue from a local PEFT adapter
+  --updates N                  Hard cap on training blocks (default 1)
+  --port PORT                  Loopback port (default automatically selected)
+  --output DIR                 Parent of the private run directory (default runs/rsi)
+  --judge-model NAME           Expose this judge and ARENO_VLM_BASE_URL/API_KEY to Pi
+  --no-install                 Use selected Python environment and pi on PATH
+  --dry-run                    Print the plan without setup, downloads or execution
+Requires Python 3.10+, npm and a supported CUDA or Apple Silicon host.
+Pi executes local shell commands. Use only trusted checkpoints and goals.
+HELP
+}
+
+die() { printf 'areno-rsi: %s\n' "$*" >&2; exit 1; }
+ckpt='' goal='' goal_file='' adapter='' port=0 updates=1 hub=hf judge=''
+output="$PWD/runs/rsi"
+install=1 dry=0
+while (($#)); do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --no-install) install=0; shift; continue ;;
+    --dry-run) dry=1; shift; continue ;;
+  esac
+  (($# >= 2)) || die "missing value for $1"
+  case "$1" in
+    --ckpt) ckpt=$2 ;;
+    --model-hub) hub=$2 ;;
+    --prompt) goal=$2 ;;
+    --prompt-file) goal_file=$2 ;;
+    --judge-model) judge=$2 ;;
+    --adapter) adapter=$2 ;;
+    --updates) updates=$2 ;;
+    --port) port=$2 ;;
+    --output) output=$2 ;;
+    *) die "unknown option $1 (see --help)" ;;
+  esac
+  shift 2
+done
+[[ -n "$ckpt" ]] || die "--ckpt is required"
+[[ "$hub" = hf || "$hub" = modelscope ]] || die "invalid --model-hub"
+[[ "$updates" =~ ^[1-9][0-9]*$ ]] || die "--updates must be positive"
+if [[ ! "$port" =~ ^[0-9]{1,5}$ ]] || ((10#$port > 65535)); then die "invalid --port"; fi
+if [[ -n "$goal_file" ]]; then
+  [[ -z "$goal" && -r "$goal_file" ]] || die "provide one readable --prompt-file or --prompt"
+  goal=$(cat < "$goal_file")
+fi
+[[ -n "${goal//[[:space:]]/}" ]] || die "--prompt or --prompt-file is required"
+if [[ -n "$judge" && -z "${ARENO_VLM_BASE_URL:-}" ]]; then
+  die "set ARENO_VLM_BASE_URL for --judge-model"
+fi
+if [[ -d "$ckpt" ]]; then
+  ckpt=$(cd -- "$ckpt" && pwd -P)
+elif [[ "$ckpt" == /* || "$ckpt" == .* ]]; then
+  die "checkpoint directory not found: $ckpt"
+fi
+if [[ -n "$adapter" ]]; then
+  [[ -d "$adapter" ]] || die "adapter directory not found"
+  adapter=$(cd -- "$adapter" && pwd -P)
+fi
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+cache=${ARENO_RSI_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/areno-rsi}
+pi_version=1.2.0
+if ((dry)); then
+  printf 'install=%s pi=%s hub=%s ckpt=%s\n' "$install" "$pi_version" "$hub" "$ckpt"
+  printf 'resolve checkpoint -> areno serve (localhost, LoRA) -> Pi + areno-serve-train -> verify saved checkpoint\n'
+  printf 'updates<=%s output=%s\n' "$updates" "$output"
+  exit 0
+fi
+
+python=$(command -v "${PYTHON:-python3}") || die "Python 3.10+ required"
+"$python" -c 'import sys; sys.exit(sys.version_info < (3, 10))' || die "Python 3.10+ required"
+mkdir -p "$output"
+run=$(mktemp -d "$(cd "$output" && pwd -P)/run.XXXXXXXX")
+mkdir "$run"/{agent,home,work,checkpoints}
+printf 'AReno RSI run: %s\n' "$run"
+if [[ ! -f "$root/areno/cli/serve_train.py" ]]; then
+  root=${ARENO_RSI_SOURCE:-$cache/AReno-rsi}
+  if ((install)) && [[ ! -e "$root" ]]; then
+    mkdir -p "$(dirname "$root")"
+    git clone --depth 1 --branch rsi https://github.com/inclusionAI/AReno.git "$root"
+  fi
+  root=$(cd "$root" && pwd -P) || die "set ARENO_RSI_SOURCE to an AReno checkout"
+fi
+skill="$root/.agents/skills/areno-serve-train"
+[[ -f "$skill/SKILL.md" && -f "$root/areno/cli/serve_train.py" ]] || die "use the AReno checkout containing /train and areno-serve-train"
+
+node_ready() {
+  command -v node >/dev/null && node -e 'const [major,minor]=process.versions.node.split(".").map(Number);process.exit(major>22 || major===22 && minor>=19 ? 0 : 1)'
+}
+if ((install)); then
+  mkdir -p "$cache"
+  cache=$(cd "$cache" && pwd -P)
+  npm_install() {
+    command -v npm >/dev/null || die "npm is required to install Node and Pi"
+    npm install --registry="${ARENO_RSI_NPM_REGISTRY:-https://registry.npmjs.org}" --no-save --no-audit --no-fund --prefix "$1" "$2"
+  }
+  if ! node_ready; then
+    export PATH="$cache/node/node_modules/.bin:$PATH"
+    node_ready || npm_install "$cache/node" node@22.19.0
+  fi
+  pi="$cache/pi-$pi_version/node_modules/.bin/pi"
+  [[ -x "$pi" ]] || npm_install "$cache/pi-$pi_version" "@earendil-works/pi-coding-agent@$pi_version"
+  venv="$cache/venv-$(printf '%s' "$root" | cksum | cut -d' ' -f1)"
+  [[ -x "$venv/bin/python" ]] || "$python" -m venv "$venv"
+  python="$venv/bin/python"
+  export PATH="$venv/bin:$PATH"
+  if [[ ! -f "$venv/.ready" || "$root/pyproject.toml" -nt "$venv/.ready" || "$root/requirements/default.txt" -nt "$venv/.ready" ]]; then
+    (cd "$root" && PYTHON="$python" bash scripts/install.sh)
+    touch "$venv/.ready"
+  fi
+else
+  pi=$(command -v pi) || die "pi not found on PATH"
+fi
+node_ready || die "Node 22.19+ required"
+[[ -x "$pi" ]] || die "Pi installation failed"
+
+# Resolve through the same cache and provider as areno serve. Do not scrape
+# download progress from stdout or pass the model ID through shell evaluation.
+(
+  cd "$root"
+  "$python" - "$ckpt" "$hub" "$run/model" <<'PY'
+import sys
+from pathlib import Path
+from areno.cli.model_refs import resolve_model_ref
+model = Path(resolve_model_ref(sys.argv[1], model_hub=sys.argv[2])).resolve(strict=True)
+Path(sys.argv[3]).write_text(str(model))
+PY
+)
+model=$(cat "$run/model")
+port=$("$python" - "$port" <<'PY'
+import socket, sys
+with socket.socket() as sock:
+    sock.bind(("127.0.0.1", int(sys.argv[1])))
+    print(sock.getsockname()[1])
+PY
+)
+export ARENO_TRAIN_URL="http://127.0.0.1:$port"
+ARENO_TRAIN_TOKEN=$("$python" -c 'import secrets;print(secrets.token_urlsafe(32))')
+export ARENO_TRAIN_TOKEN
+serve=(--model-path "$model" --base-model-name-or-path "$ckpt" --host 127.0.0.1 --port "$port"
+       --tp-size 1 --world-size 1 --attn-backend native --disable-thinking --lora-rank 8)
+if [[ -n "$adapter" ]]; then serve+=(--lora-adapter-path "$adapter"); fi
+(
+  cd "$root"
+  export ARENO_TRAIN_DIR="$run/checkpoints" ARENO_TRAIN_AUTOSAVE=1 ARENO_TRAIN_MAX_UPDATES="$updates"
+  exec "$python" -m areno.cli.main serve "${serve[@]}"
+) >"$run/serve.log" 2>&1 &
+server_pid=$!
+cleanup() {
+  kill -TERM "$server_pid" 2>/dev/null || true
+  wait "$server_pid" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+status() {
+  "$python" - "$run" "$server_pid" "$1" <<'PY'
+import json, os, sys, time
+from pathlib import Path
+from urllib.request import ProxyHandler, Request, build_opener
+run, pid, mode = Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+url = os.environ["ARENO_TRAIN_URL"]
+req = Request(url + "/train/status", headers={"Authorization": "Bearer " + os.environ["ARENO_TRAIN_TOKEN"]})
+client = build_opener(ProxyHandler({}))
+deadline = time.monotonic() + int(os.environ.get("ARENO_RSI_START_TIMEOUT", "900"))
+while True:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        sys.exit("AReno exited. See " + str(run / "serve.log"))
+    try:
+        with client.open(req, timeout=3 if mode == "ready" else 3600) as response:
+            state = json.load(response)
+        break
+    except OSError:
+        if mode != "ready" or time.monotonic() >= deadline:
+            sys.exit("AReno unavailable. See " + str(run / "serve.log"))
+        time.sleep(1)
+if state["pid"] != pid or state["model"] != (run / "model").read_text():
+    sys.exit("unexpected server or checkpoint")
+if mode == "ready":
+    context = state["context"]
+    model = {"id": "policy", "name": "AReno", "contextWindow": context,
+             "maxTokens": min(4096, context // 4), "input": ["text"], "reasoning": False,
+             "compat": {"supportsDeveloperRole": False, "supportsReasoningEffort": False, "supportsStore": False}}
+    provider = {"baseUrl": url + "/v1", "api": "openai-completions", "apiKey": "local", "models": [model]}
+    (run / "agent/models.json").write_text(json.dumps({"providers": {"areno": provider}}))
+else:
+    (run / "result.json").write_text(json.dumps(state, indent=2))
+    files = ("adapter_model.safetensors", "adapter_config.json")
+    if not state["version"] or not state["checkpoint"] or not all(
+        (Path(state["checkpoint"]) / name).is_file() for name in files
+    ):
+        sys.exit("Pi finished without a saved update. Inspect pi.log and serve.log in " + str(run))
+    print(f"Applied {state['version']} update(s). Checkpoint: {state['checkpoint']}")
+PY
+}
+printf 'Waiting for %s (log %s/serve.log)\n' "$ARENO_TRAIN_URL" "$run"
+status ready
+message="/skill:areno-serve-train You are the policy served by AReno on this machine.
+Use the bundled train.py via bash. The server is already running at $ARENO_TRAIN_URL.
+Do not start or stop any servers. Do not print credentials. Work only in the current directory.
+Generate relevant exercises, reserve independent evaluation cases and measure a baseline.
+Use verified SFT corrections or sample and score complete rollout groups before training.
+Apply at most $updates update(s) with save=true. Stop if you cannot verify targets or scores.
+Evaluate again on the same held-out prompts and report measured results, failures and checkpoint.
+User goal:
+$goal"
+if [[ -n "$judge" ]]; then
+  message="$message
+Use the requested OpenAI-compatible visual judge $judge via ARENO_VLM_BASE_URL, ARENO_VLM_MODEL and ARENO_VLM_API_KEY. Judge only rendered task outputs."
+fi
+printf '%s\n' "$message" > "$run/prompt.txt"
+(
+  cd "$run/work"
+  # Pass a narrow environment to the coding agent. In particular, do not
+  # inherit model-hub credentials or a user's normal Pi provider settings.
+  exec "$python" - "$pi" "$run" "$skill" "$judge" <<'PY'
+import os, sys
+from pathlib import Path
+pi, run, skill, judge = sys.argv[1], Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+env = {k: os.environ[k] for k in ("PATH", "LANG", "TMPDIR", "ARENO_TRAIN_URL", "ARENO_TRAIN_TOKEN") if k in os.environ}
+env.update(HOME=str(run/"home"), PI_CODING_AGENT_DIR=str(run/"agent"), PI_OFFLINE="1", SKILL_DIR=skill,
+           NO_PROXY="127.0.0.1,localhost", CUDA_VISIBLE_DEVICES="")
+if judge:
+    env.update(ARENO_VLM_MODEL=judge, ARENO_VLM_BASE_URL=os.environ["ARENO_VLM_BASE_URL"],
+               ARENO_VLM_API_KEY=os.environ.get("ARENO_VLM_API_KEY", ""))
+os.execve(pi, [pi, "--offline", "--no-session", "--no-extensions", "--no-mcp", "--no-context-files",
+               "--no-prompt-templates", "--no-approve", "--tools", "read,bash,write", "--skill", skill,
+               "--model", "areno/policy", "--thinking", "off", "--print", (run/"prompt.txt").read_text()], env)
+PY
+) | tee "$run/pi.log"
+status final
