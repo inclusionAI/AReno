@@ -342,6 +342,8 @@ Help
 
    areno serve --help
 
+.. _rsi-blocking-updates:
+
 Blocking updates on a live chat server
 --------------------------------------
 
@@ -408,8 +410,13 @@ request or HTTP 500. If the rollout session cannot restart, the server
 stops admitting work and requires a restart.
 
 
+.. _rsi-launcher:
+
 Running Pi with areno-rsi
 -------------------------
+
+See :doc:`../concepts/rsi` for an example of choosing training data and
+measuring whether an update helped.
 
 From this checkout, use a trusted tool-calling model and a concrete goal.
 A standalone copy of ``areno-rsi`` clones the ``rsi`` branch on first use.

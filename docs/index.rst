@@ -24,6 +24,7 @@ AReno documentation
    :caption: Conceptual Guides
 
    Training Loop <concepts/training-loop>
+   RSI <concepts/rsi>
    Backend Topology <concepts/backend-topology>
    NPU <concepts/npu>
    Chat Templates <concepts/chat-templates>
