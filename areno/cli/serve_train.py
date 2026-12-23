@@ -65,7 +65,7 @@ class Example(Payload):
 class SampleRequest(Payload):
     prompt: str = Field(min_length=1, max_length=131072)
     n: int = Field(default=4, ge=2, le=16)
-    max_tokens: int = Field(default=512, ge=1, le=16384)
+    max_tokens: int | None = Field(default=None, ge=1)
 
 
 class ScoredGroup(Payload):
@@ -105,9 +105,13 @@ class Training:
 
     async def sample(self, request: SampleRequest):
         prompt = encode_generation_prompt(self.state.tokenizer, request.prompt)
-        if not prompt or len(prompt) + request.max_tokens > self.state.max_model_len:
-            raise HTTPException(422, "empty prompt or context limit exceeded")
-        params = SamplingParams(max_new_tokens=request.max_tokens, stop_token_ids=list(self.state.stop_token_ids))
+        if not prompt:
+            raise HTTPException(422, "empty prompt")
+        try:
+            budget = self.state.generation_budget(len(prompt), request.max_tokens)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        params = SamplingParams(max_new_tokens=budget, stop_token_ids=list(self.state.stop_token_ids))
         (result,) = await self.trainer.rollout_token_batch_async([prompt], n_samples=request.n, sampling_params=params)
         seqs = result.sequences
         if len(seqs) != request.n or any(

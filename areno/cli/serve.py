@@ -172,7 +172,7 @@ class ServeState:
     processor: Any
     engine: Any
     max_running_prompts: int
-    default_max_tokens: int
+    default_max_tokens: int | None
     max_model_len: int
     tool_call_parser: ToolCallParser
     stop_token_ids: tuple[int, ...]
@@ -182,6 +182,18 @@ class ServeState:
     training_tasks: set[asyncio.Task] = field(default_factory=set)
     closing: bool = False
     rollout_session_started: bool = False
+
+    def generation_budget(self, prompt_len: int, requested: int | None) -> int:
+        """Budget generation after template, tools and image tokens have been encoded."""
+        remaining = self.max_model_len - prompt_len
+        if remaining <= 0:
+            raise ValueError(f"prompt leaves no room for generation in the {self.max_model_len}-token context")
+        limit = requested if requested is not None else self.default_max_tokens
+        if limit is None:
+            return remaining
+        if limit > remaining and getattr(self.engine, "learned_position_embeddings", False):
+            raise ValueError(f"prompt and completion exceed the model's {self.max_model_len}-token position table")
+        return min(limit, remaining)
 
     async def admit(self, function, *args) -> asyncio.Task:
         # Only admission is serialized. A writer holds this same FIFO lock
@@ -415,7 +427,7 @@ def create_app(
     tp_size: int,
     world_size: int,
     max_running_prompts: int,
-    default_max_tokens: int,
+    default_max_tokens: int | None = None,
     decode_progress_interval_s: float,
     backend_type: BackendType | None = None,
     eager_decode: bool = False,
@@ -729,12 +741,7 @@ def _prepare_request(state: ServeState, request: ChatCompletionRequest) -> Pendi
     prompt, prompt_features = _encode_messages_with_features(
         state.tokenizer, state.processor, request.messages, tools=request.tools
     )
-    max_new_tokens = int(request.max_completion_tokens or request.max_tokens or state.default_max_tokens)
-    if (
-        getattr(state.engine, "learned_position_embeddings", False)
-        and len(prompt) + max_new_tokens > state.max_model_len
-    ):
-        raise ValueError(f"prompt and completion exceed the model's {state.max_model_len}-token position table")
+    max_new_tokens = state.generation_budget(len(prompt), request.max_completion_tokens or request.max_tokens)
     return PendingRequest(
         request=request,
         prompt=prompt,
@@ -1197,7 +1204,12 @@ def _normalize_stop(stop: str | list[str] | None) -> list[str]:
     show_default=True,
     help="Maximum concurrent rollout prompts per request chunk.",
 )
-@click.option("--default-max-tokens", type=int, default=1024, show_default=True, help="Default max generated tokens.")
+@click.option(
+    "--default-max-tokens",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Default generation limit. By default, use the model context remaining after the prompt.",
+)
 @click.option(
     "--decode-progress-interval-s",
     type=float,
@@ -1269,7 +1281,7 @@ def serve_command(
     top_p: float | None,
     top_k: int | None,
     max_running_prompts: int,
-    default_max_tokens: int,
+    default_max_tokens: int | None,
     decode_progress_interval_s: float,
     eager_decode: bool,
     attn_backend: Literal["flash", "native"],
@@ -1296,8 +1308,6 @@ def serve_command(
             raise click.UsageError("--run-once requires a non-empty --prompt.")
         if sgl_jev or decision_checkpoint is not None or bi_attn is not None:
             raise click.UsageError("--run-once is for text chat and cannot be combined with JEV options.")
-        if default_max_tokens < 1:
-            raise click.BadParameter("must be at least 1", param_hint="--default-max-tokens")
     elif prompt is not None or sampling_options:
         raise click.UsageError("--prompt, --temperature, --top-p, and --top-k require --run-once.")
 

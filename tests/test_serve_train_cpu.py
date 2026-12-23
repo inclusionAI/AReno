@@ -59,6 +59,7 @@ class FakeBackend:
         self.events.append("end")
 
     async def rollout_batch_async(self, ctx, prompts, n_samples, sampling_params, prompt_features=None):
+        self.max_new_tokens = sampling_params.max_new_tokens
         self.events.append("read")
         await asyncio.wait_for(self.read.wait(), 5)
         self.events.append("done")
@@ -123,6 +124,38 @@ def server(monkeypatch, tmp_path):
 async def until(predicate):
     while not predicate():
         await asyncio.sleep(0.001)
+
+
+def test_chat_and_training_rollouts_share_the_remaining_context(server):
+    async def scenario(client, fake, state):
+        chat = "/v1/chat/completions"
+        rollout = "/train/rollout"
+        assert (await client.post(chat, json=CHAT)).status_code == 200
+        assert fake.max_new_tokens == 4
+        state.default_max_tokens = None
+        state.max_model_len = 65536
+        for options, budget in [
+            ({}, 65534),
+            ({"max_tokens": 65536}, 65534),
+            ({"max_tokens": 7}, 7),
+            ({"max_tokens": 7, "max_completion_tokens": 12}, 12),
+        ]:
+            assert (await client.post(chat, json={**CHAT, **options})).status_code == 200
+            assert fake.max_new_tokens == budget
+        for options, budget in [({}, 65534), ({"max_tokens": 20000}, 20000)]:
+            result = await client.post(rollout, json={"prompt": "test", **options}, headers=AUTH)
+            assert result.status_code == 200
+            assert fake.max_new_tokens == budget
+        state.max_model_len = 3
+        assert (await client.post(chat, json=CHAT)).status_code == 200
+        assert fake.max_new_tokens == 1
+        state.max_model_len = 2
+        reads = fake.events.count("read")
+        assert (await client.post(chat, json=CHAT)).status_code == 400
+        assert (await client.post(rollout, json={"prompt": "test"}, headers=AUTH)).status_code == 422
+        assert fake.events.count("read") == reads
+
+    server(scenario)
 
 
 def test_block_drains_engine_then_resumes_with_new_weights(server):

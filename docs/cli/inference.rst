@@ -74,8 +74,12 @@ Options:
    Maximum concurrent rollout prompts per request chunk. Default: ``16``.
 
 ``--default-max-tokens INTEGER``
-   Max generated tokens in ``--run-once`` mode and the default for HTTP
-   requests that omit a token budget. Default: ``1024``.
+   By default, generation can use the full model context remaining after
+   encoding the prompt, including chat templates, tools and image tokens.
+   For example, a 32,768-token model with a 2,048-token prompt can generate
+   up to 30,720 tokens. This option sets a smaller default for
+   ``--run-once``, chat requests and ``/train/rollout``. An explicit request
+   limit overrides this default. A prompt that fills the context is rejected.
 
 ``--decode-progress-interval-s FLOAT``
    Worker decode progress log interval. Default: ``0.0``.
@@ -471,6 +475,8 @@ The launcher starts a loopback LoRA server, waits for authenticated
 ``GET /train/status``, and starts Pi in a fresh run directory with the
 ``areno-serve-train`` skill. Chat requests with ``stream=true`` get buffered
 OpenAI-compatible SSE events after generation, including tool calls.
+For the local policy, Pi leaves the output budget to AReno. The server
+counts the encoded input and uses the remaining context for generation.
 Pi has local shell access. The private configuration and work directory
 do not sandbox filesystem or network access. Run untrusted tasks in an
 isolated environment.

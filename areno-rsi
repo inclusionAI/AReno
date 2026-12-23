@@ -286,7 +286,7 @@ if state["pid"] != pid or state["model"] != (run / "model").read_text():
 if mode == "ready":
     context = state["context"]
     model = {"id": "policy", "name": "AReno", "contextWindow": context,
-             "maxTokens": min(4096, context // 4), "input": ["text"], "reasoning": False,
+             "maxTokens": context, "input": ["text"], "reasoning": False,
              "compat": {"supportsDeveloperRole": False, "supportsReasoningEffort": False, "supportsStore": False}}
     provider = {"baseUrl": url + "/v1", "api": "openai-completions", "apiKey": "local", "models": [model]}
     (run / "agent/models.json").write_text(json.dumps({"providers": {"areno": provider}}))
@@ -304,6 +304,17 @@ PY
 }
 printf 'Waiting for %s (log %s/serve.log)\n' "$ARENO_TRAIN_URL" "$run"
 status ready
+# Pi estimates token usage and reserves extra space. Let AReno calculate the
+# exact budget after it applies the chat template and tokenizes tool calls.
+cat > "$run/agent/context.js" <<'JS'
+export default function (pi) {
+  pi.on("before_provider_request", ({ payload }) => {
+    if (payload.model !== "policy") return;
+    const { max_tokens, max_completion_tokens, ...request } = payload;
+    return request;
+  });
+}
+JS
 printf '%s' "$goal" > "$run/prompt.txt"
 run_pi() (
   cd "$run/work"
@@ -312,7 +323,7 @@ run_pi() (
     HOME="$run/home" PI_CODING_AGENT_DIR="$run/agent" PI_OFFLINE=1 \
     ARENO_TRAIN_URL="$ARENO_TRAIN_URL" ARENO_TRAIN_TOKEN="$ARENO_TRAIN_TOKEN" \
     SKILL_DIR="$skill" NO_PROXY=127.0.0.1,localhost CUDA_VISIBLE_DEVICES="" \
-    "$pi" --offline --no-session --no-extensions --no-mcp --no-context-files \
+    "$pi" --offline --no-session --no-extensions -e "$run/agent/context.js" --no-mcp --no-context-files \
     --no-prompt-templates --no-approve --tools read,bash,write --skill "$skill" \
     --model areno/policy --thinking off "$@"
 )

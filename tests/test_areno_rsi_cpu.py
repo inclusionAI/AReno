@@ -201,6 +201,10 @@ if sys.argv[1:] == ["--help"]:
     sys.exit(0)
 models = json.loads((agent / "models.json").read_text())
 assert models["providers"]["areno"]["baseUrl"] == os.environ["ARENO_TRAIN_URL"] + "/v1"
+model = models["providers"]["areno"]["models"][0]
+assert model["maxTokens"] == model["contextWindow"] == 32768
+assert Path(sys.argv[sys.argv.index("-e")+1]) == agent / "context.js"
+assert "before_provider_request" in (agent / "context.js").read_text()
 assert sys.argv[sys.argv.index("--model")+1] == "areno/policy"
 assert Path(os.environ["SKILL_DIR"], "SKILL.md").is_file()
 assert not os.getenv("HF_TOKEN") and not os.getenv("ARENO_VLM_API_KEY")

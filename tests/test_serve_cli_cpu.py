@@ -255,7 +255,7 @@ def test_serve_default_model_hub_is_modelscope():
     assert option.default == "modelscope"
 
 
-@pytest.mark.parametrize("failure", [None, "rollout", "position_limit"])
+@pytest.mark.parametrize("failure", [None, "rollout", "position_limit", "auto_budget"])
 def test_serve_run_once_uses_chat_rollout_and_releases_engine(monkeypatch, tmp_path, failure):
     events = []
     (tmp_path / "adapter_config.json").write_text(
@@ -287,7 +287,7 @@ def test_serve_run_once_uses_chat_rollout_and_releases_engine(monkeypatch, tmp_p
         async def generate_rollout_async(self, prompts, *, sampling_params, **kwargs):
             events.append("generate")
             assert prompts == [[1]]
-            assert kwargs["max_new_tokens"] == 1000
+            assert kwargs["max_new_tokens"] == (1023 if failure == "auto_budget" else 1000)
             assert sampling_params.temperature == 0.7
             assert sampling_params.top_p == 0.8
             assert sampling_params.top_k == 20
@@ -328,8 +328,11 @@ def test_serve_run_once_uses_chat_rollout_and_releases_engine(monkeypatch, tmp_p
             "native",
             "--lora-adapter-path",
             str(tmp_path),
-            "--default-max-tokens",
-            "1024" if failure == "position_limit" else "1000",
+            *(
+                []
+                if failure == "auto_budget"
+                else ["--default-max-tokens", "1024" if failure == "position_limit" else "1000"]
+            ),
             "--temperature",
             "0.7",
             "--top-p",
