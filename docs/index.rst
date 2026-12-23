@@ -44,6 +44,7 @@ AReno documentation
    cookbook/math-rlvr
    cookbook/tictactoe-agentic-rl
    cookbook/duelgrid-visual-agent
+   cookbook/auditing-logprobs
 
 .. toctree::
    :hidden:

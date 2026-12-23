@@ -37,6 +37,52 @@ class LogprobTest(unittest.TestCase):
 
         self.assertTrue(torch.allclose(logits.grad, ref_logits.grad, atol=1e-6))
 
+    def test_shifted_confident_target_preserves_projection_gradients(self):
+        # Cross the 8192-column reduction boundary with an exactly representable
+        # margin. The target residual is much smaller than a BF16 ulp at one.
+        for dtype in (torch.float32, torch.bfloat16):
+            with self.subTest(dtype=dtype), PatchedContext(logprob_ops, get_tp_context=single_tp_context):
+                x = torch.ones(3, 1, dtype=dtype, requires_grad=True)
+                w = torch.zeros(8193, 1, dtype=dtype)
+                w[-2:] = torch.tensor([[20.0], [32.0]], dtype=dtype)
+                w.requires_grad_()
+                labels = torch.tensor([8192, 8192, 8191])
+                upstream = torch.tensor([1.0, -0.5, 0.0])
+                logits = x @ w.T
+                expected = logits.float().log_softmax(-1).gather(1, labels[:, None]).squeeze(1)
+                actual = logprob_ops.vocab_parallel_selected_logprobs(logits, labels)
+                with torch.no_grad():
+                    inference = logprob_ops.vocab_parallel_selected_logprobs(logits, labels)
+                torch.testing.assert_close(actual, expected, atol=1e-7, rtol=1e-5)
+                torch.testing.assert_close(inference, actual, atol=0, rtol=0)
+                ref_grads = torch.autograd.grad(expected, (x, w), upstream, retain_graph=True)
+                grads = torch.autograd.grad(actual, (x, w), upstream)
+                for grad, ref in zip(grads, ref_grads, strict=True):
+                    torch.testing.assert_close(grad, ref, atol=1e-9, rtol=0.02 if dtype == torch.bfloat16 else 1e-4)
+
+    def test_off_shard_target_keeps_clamped_column_gradient(self):
+        # Simulate rank 1 with a target on rank 0. The clamped index 0 must
+        # keep its softmax gradient even though this rank has no target.
+        full = torch.tensor([[2.0, 0.0, 1.0, -1.0]], requires_grad=True)
+        shard = full[:, 2:].detach().requires_grad_()
+        labels = torch.tensor([0])
+        other_sum = (full.detach()[:, :2] - 2.0).exp().sum(-1)
+
+        def reduce(tensor, op, group):
+            if op == torch.distributed.ReduceOp.MAX:
+                tensor.fill_(2.0)
+            else:
+                tensor.add_(next(remote_values))
+
+        remote_values = iter((other_sum, torch.tensor([2.0])))
+        with patch.object(logprob_ops.dist, "all_reduce", side_effect=reduce):
+            actual = logprob_ops._VocabParallelSelectedLogprobs.apply(shard, labels, 2, None, 2)
+        expected = full.log_softmax(-1)[:, 0]
+        torch.testing.assert_close(actual, expected)
+        torch.testing.assert_close(
+            torch.autograd.grad(actual.sum(), shard)[0], torch.autograd.grad(expected.sum(), full)[0][:, 2:]
+        )
+
     def test_next_token_logprobs_aligns_with_next_tokens(self):
         """Padded next-token scores should align logits[t] with tokens[t + 1]."""
         logits = torch.tensor([[[1.0, 2.0, 0.0], [0.0, 3.0, 1.0], [2.0, 0.0, 1.0]]])

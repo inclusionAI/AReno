@@ -7,9 +7,9 @@ recomputes work each rank already did locally. The kernel here instead
 reduces only three scalars per position (per-row max, exp-sum, target logit),
 so the all-reduce volume scales with the number of positions, not the vocab.
 
-The autograd version saves the unnormalized exp-shard and produces the local
-gradient slice in backward, again avoiding any full-vocab tensor on the
-training hot path.
+The autograd version saves local logits and row statistics. Backward
+recomputes probabilities in chunks without retaining an FP32 probability
+matrix for the full shard.
 """
 
 from __future__ import annotations
@@ -167,6 +167,32 @@ def _selected_logprobs_components_forward(
 ) -> torch.Tensor:
     """Forward-only selected logprobs without materializing full-vocab probs."""
 
+    return _selected_logprobs_components(
+        logits_shard, labels, vocab_start, group, world_size, vocab_chunk_size=vocab_chunk_size
+    )[0]
+
+
+def _selected_logprobs_components(
+    logits_shard: torch.Tensor,
+    labels: torch.Tensor,
+    vocab_start: int,
+    group,
+    world_size: int,
+    *,
+    vocab_chunk_size: int = 8192,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Distributed log-softmax over a vocab shard, selecting label probabilities.
+
+    Steps (each cross-rank step is one TP all-reduce):
+    1. Row-wise max within this rank, then MAX-reduce to a global per-row max
+       used to shift logits for numerical stability.
+    2. Compute `exp(logits - global_max)` locally and SUM-reduce row sums to
+       get the denominator for the shifted logits.
+    3. Each rank fills in target logits only for labels inside its shard,
+       SUM-reduce to combine into the full per-row target logit.
+    Return the selected log-softmax, maximum, shifted log denominator,
+    safe local indices and target ownership mask.
+    """
     labels = labels.to(device=logits_shard.device, dtype=torch.long)
     local_vocab = logits_shard.shape[-1]
     local_labels = labels - int(vocab_start)
@@ -183,54 +209,9 @@ def _selected_logprobs_components_forward(
         exp_sum += torch.exp(logits_shard[..., start:end].float() - global_max.unsqueeze(-1)).sum(dim=-1)
     if world_size > 1:
         dist.all_reduce(exp_sum, op=dist.ReduceOp.SUM, group=group)
-    logsumexp = global_max + exp_sum.log()
-
-    safe_labels = local_labels.clamp(min=0, max=max(local_vocab - 1, 0))
-    target = logits_shard.gather(-1, safe_labels.unsqueeze(-1)).squeeze(-1).float()
-    target = target.masked_fill(~local_mask, 0.0)
-    if world_size > 1:
-        dist.all_reduce(target, op=dist.ReduceOp.SUM, group=group)
-    return target - logsumexp
-
-
-def _selected_logprobs_components(
-    logits_shard: torch.Tensor,
-    labels: torch.Tensor,
-    vocab_start: int,
-    group,
-    world_size: int,
-    *,
-    vocab_chunk_size: int = 8192,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Distributed log-softmax over a vocab shard, selecting label probabilities.
-
-    Steps (each cross-rank step is one TP all-reduce):
-    1. Row-wise max within this rank, then MAX-reduce to a global per-row max
-       used to shift logits for numerical stability.
-    2. Compute `exp(logits - global_max)` locally and SUM-reduce row sums to
-       get the partition function (its log is `logsumexp`).
-    3. Each rank fills in target logits only for labels inside its shard,
-       SUM-reduce to combine into the full per-row target logit.
-    Output is `target - logsumexp`, the selected log-softmax value.
-    """
-    labels = labels.to(device=logits_shard.device, dtype=torch.long)
-    local_vocab = logits_shard.shape[-1]
-    local_labels = labels - int(vocab_start)
-    local_mask = (local_labels >= 0) & (local_labels < local_vocab)
-
-    local_max = logits_shard.max(dim=-1).values.float()
-    global_max = local_max.clone()
-    if world_size > 1:
-        dist.all_reduce(global_max, op=dist.ReduceOp.MAX, group=group)
-
-    exp_sum = torch.zeros_like(global_max, dtype=torch.float32)
-    for start in range(0, local_vocab, vocab_chunk_size):
-        end = min(start + vocab_chunk_size, local_vocab)
-        shifted = logits_shard[..., start:end].float() - global_max.unsqueeze(-1)
-        exp_sum += torch.exp(shifted).sum(dim=-1)
-    if world_size > 1:
-        dist.all_reduce(exp_sum, op=dist.ReduceOp.SUM, group=group)
-    logsumexp = global_max + exp_sum.log()
+    # Keep the shift separate. Adding a small log normalizer to a large
+    # maximum can erase the residual of a high-confidence target.
+    log_denom = exp_sum.log()
 
     # Off-shard label indices are clamped to a valid local position; the
     # resulting target value is zeroed via `local_mask` so the SUM-reduce
@@ -240,7 +221,7 @@ def _selected_logprobs_components(
     target = target.masked_fill(~local_mask, 0.0)
     if world_size > 1:
         dist.all_reduce(target, op=dist.ReduceOp.SUM, group=group)
-    return target - logsumexp, logsumexp, safe_labels, local_mask
+    return (target - global_max) - log_denom, global_max, log_denom, safe_labels, local_mask
 
 
 class _VocabParallelSelectedLogprobs(torch.autograd.Function):
@@ -255,15 +236,14 @@ class _VocabParallelSelectedLogprobs(torch.autograd.Function):
     def forward(
         ctx, logits_shard: torch.Tensor, labels: torch.Tensor, vocab_start: int, group, world_size: int
     ) -> torch.Tensor:
-        out, logsumexp, safe_labels, local_mask = _selected_logprobs_components(
+        out, maximum, log_denom, safe_labels, local_mask = _selected_logprobs_components(
             logits_shard,
             labels,
             vocab_start,
             group,
             world_size,
         )
-        ctx.save_for_backward(logits_shard, logsumexp, safe_labels, local_mask)
-        ctx.input_dtype = logits_shard.dtype
+        ctx.save_for_backward(logits_shard, maximum, log_denom, out, safe_labels, local_mask)
         ctx.vocab_chunk_size = 8192
         return out
 
@@ -273,17 +253,20 @@ class _VocabParallelSelectedLogprobs(torch.autograd.Function):
         # multiplied by upstream `grad_output`. Recompute softmax in vocabulary
         # chunks so long multimodal rows do not retain a full FP32 probability
         # tensor between forward and backward.
-        logits_shard, logsumexp, safe_labels, local_mask = ctx.saved_tensors
+        logits_shard, maximum, log_denom, out, safe_labels, local_mask = ctx.saved_tensors
         grad = torch.empty_like(logits_shard)
         scale = -grad_output.float().unsqueeze(-1)
         local_vocab = logits_shard.shape[-1]
         for start in range(0, local_vocab, ctx.vocab_chunk_size):
             end = min(start + ctx.vocab_chunk_size, local_vocab)
-            probs = torch.exp(logits_shard[..., start:end].float() - logsumexp.unsqueeze(-1))
-            grad[..., start:end] = (probs * scale).to(dtype=ctx.input_dtype)
-        grad.scatter_add_(
-            -1,
-            safe_labels.unsqueeze(-1),
-            (local_mask.to(dtype=grad.dtype) * grad_output.to(dtype=grad.dtype)).unsqueeze(-1),
-        )
+            grad[..., start:end] = (
+                torch.exp(logits_shard[..., start:end].float() - maximum.unsqueeze(-1) - log_denom.unsqueeze(-1))
+                * scale
+            )
+        # Rounding -p*g and g separately can zero the target gradient in
+        # BF16. Form the residual in FP32 and only overwrite owned labels.
+        index = safe_labels.unsqueeze(-1)
+        target_grad = (1.0 - out.exp()) * grad_output.float()
+        values = torch.where(local_mask, target_grad.to(grad.dtype), grad.gather(-1, index).squeeze(-1))
+        grad.scatter_(-1, index, values.unsqueeze(-1))
         return grad, None, None, None, None
