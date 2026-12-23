@@ -12,7 +12,7 @@ Options:
   --adapter PATH               Continue from a local PEFT adapter
   --port PORT                  Loopback port (default automatically selected)
   --output DIR                 Parent of the private run directory (default runs/rsi)
-  --no-install                 Use selected Python environment and pi on PATH
+  --no-install                 Skip AReno and Pi installation
   --dry-run                    Print the plan without setup, downloads or execution
 Requires Python 3.10+, curl and a supported CUDA or Apple Silicon host.
 Pi executes local shell commands. Use only trusted checkpoints and goals.
@@ -62,26 +62,73 @@ if [[ -n "$adapter" ]]; then
 fi
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 cache=${ARENO_RSI_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/areno-rsi}
+python=$(command -v "${PYTHON:-python3}") || die "Python 3.10+ required"
+[[ "$python" = /* ]] || python="$PWD/$python"
+"$python" -c 'import sys; sys.exit(sys.version_info < (3, 10))' || die "Python 3.10+ required"
+
+# Inspect the selected interpreter outside the checkout. An in-tree egg-info
+# directory can otherwise hide the actual installation.
+installed=$(cd / && "$python" - <<'PY'
+import json
+from importlib.metadata import PackageNotFoundError, distribution
+from urllib.parse import unquote, urlsplit
+
+try:
+    info = json.loads(distribution("areno").read_text("direct_url.json") or "{}")
+except PackageNotFoundError:
+    info = {}
+if info.get("dir_info", {}).get("editable"):
+    print(unquote(urlsplit(info["url"]).path))
+elif info.get("vcs_info", {}).get("vcs") == "git":
+    print(info["vcs_info"]["commit_id"])
+PY
+)
+if [[ ! -f "$root/areno/cli/serve_train.py" ]]; then
+  root=${ARENO_RSI_SOURCE:-$cache/AReno-rsi}
+  if [[ ! -d "$root" && -d "$installed" ]]; then root=$installed; fi
+fi
+
+repo=https://github.com/inclusionAI/AReno.git
+branch=rsi
+need_pip=0
+if ((install)); then
+  latest=$(git ls-remote --exit-code "$repo" "refs/heads/$branch" | cut -f1) || die "cannot check the remote $branch branch"
+  [[ "$latest" =~ ^[0-9a-f]{40}$ ]] || die "invalid $branch commit"
+  installed_path=''
+  if [[ -d "$installed" ]]; then
+    installed_path=$installed
+    installed=$(git -C "$installed" rev-parse HEAD 2>/dev/null || true)
+  fi
+  printf 'AReno installed=%s %s=%s\n' "${installed:-unknown}" "$branch" "$latest"
+  if [[ "$installed" != "$latest" ]]; then need_pip=1; fi
+  # Never pull into a user's working tree. Pin a separate source directory
+  # when the launcher checkout is behind the remote branch.
+  if [[ $(git -C "$root" rev-parse HEAD 2>/dev/null || true) != "$latest" ]]; then
+    if [[ "$installed" = "$latest" && -n "$installed_path" ]]; then
+      root=$installed_path
+    else
+      root="$cache/sources/$latest"
+    fi
+    if ((!dry)) && [[ ! -e "$root" ]]; then
+      mkdir -p "$cache/sources"
+      git clone --depth 1 --branch "$branch" "$repo" "$root"
+    fi
+  fi
+  if ((!dry)); then
+    [[ $(git -C "$root" rev-parse HEAD) = "$latest" ]] || die "$branch changed during checkout, retry"
+  fi
+fi
 if ((dry)); then
-  printf 'install=%s pi=auto hub=%s ckpt=%s\n' "$install" "$hub" "$ckpt"
+  printf 'python=%s pi=auto hub=%s ckpt=%s\n' "$python" "$hub" "$ckpt"
+  if ((need_pip)); then printf 'python -m pip install -e . --no-build-isolation\n'; fi
   printf 'resolve checkpoint -> areno serve (localhost, LoRA) -> Pi (user prompt, areno-serve-train available)\n'
   exit 0
 fi
-
-python=$(command -v "${PYTHON:-python3}") || die "Python 3.10+ required"
-"$python" -c 'import sys; sys.exit(sys.version_info < (3, 10))' || die "Python 3.10+ required"
+root=$(cd "$root" && pwd -P) || die "set ARENO_RSI_SOURCE to an AReno checkout"
 mkdir -p "$output"
 run=$(mktemp -d "$(cd "$output" && pwd -P)/run.XXXXXXXX")
 mkdir "$run"/{agent,home,work,checkpoints}
 printf 'AReno RSI run: %s\n' "$run"
-if [[ ! -f "$root/areno/cli/serve_train.py" ]]; then
-  root=${ARENO_RSI_SOURCE:-$cache/AReno-rsi}
-  if ((install)) && [[ ! -e "$root" ]]; then
-    mkdir -p "$(dirname "$root")"
-    git clone --depth 1 --branch rsi https://github.com/inclusionAI/AReno.git "$root"
-  fi
-  root=$(cd "$root" && pwd -P) || die "set ARENO_RSI_SOURCE to an AReno checkout"
-fi
 skill="$root/.agents/skills/areno-serve-train"
 [[ -f "$skill/SKILL.md" && -f "$root/areno/cli/serve_train.py" ]] || die "use the AReno checkout containing /train and areno-serve-train"
 
@@ -155,17 +202,8 @@ if [[ -z "$pi" ]]; then
 fi
 printf 'Using Pi: %s\n' "$pi"
 
-if ((install)); then
-  mkdir -p "$cache"
-  cache=$(cd "$cache" && pwd -P)
-  venv="$cache/venv-$(printf '%s' "$root" | cksum | cut -d' ' -f1)"
-  [[ -x "$venv/bin/python" ]] || "$python" -m venv "$venv"
-  python="$venv/bin/python"
-  export PATH="$venv/bin:$PATH"
-  if [[ ! -f "$venv/.ready" || "$root/pyproject.toml" -nt "$venv/.ready" || "$root/requirements/default.txt" -nt "$venv/.ready" ]]; then
-    (cd "$root" && PYTHON="$python" bash scripts/install.sh)
-    touch "$venv/.ready"
-  fi
+if ((need_pip)); then
+  (cd "$root" && "$python" -m pip install -e . --no-build-isolation)
 fi
 
 # Resolve through the same cache and provider as areno serve. Do not scrape

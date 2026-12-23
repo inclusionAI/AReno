@@ -14,7 +14,7 @@ LAUNCHER = Path(__file__).resolve().parents[1] / "areno-rsi"
 
 def test_rsi_dry_run(tmp_path):
     result = subprocess.run(
-        ["bash", str(LAUNCHER), "--dry-run", "--ckpt", "a/b", "--prompt", "hello"],
+        ["bash", str(LAUNCHER), "--dry-run", "--no-install", "--ckpt", "a/b", "--prompt", "hello"],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -23,14 +23,75 @@ def test_rsi_dry_run(tmp_path):
     assert "a/b" in result.stdout and not list(tmp_path.iterdir())
 
 
-def test_rsi_installs_pi_once_without_user_input(tmp_path):
+@pytest.fixture
+def rsi_remote(tmp_path):
+    # Exercise Git and editable-install metadata without contacting GitHub.
+    source = tmp_path / "upstream repo"
+    source.mkdir()
+    for name in ("pyproject.toml", "areno/cli/serve_train.py", ".agents/skills/areno-serve-train/SKILL.md"):
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        (source / name).touch()
+    env = dict(
+        HOME=str(tmp_path),
+        PATH="/usr/bin:/bin",
+        PYTHON=sys.executable,
+        PYTHONPATH=str(tmp_path),
+        ARENO_RSI_HOME=str(tmp_path / "cache"),
+        GIT_ALLOW_PROTOCOL="file",
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0=f"url.{source.as_uri()}.insteadOf",
+        GIT_CONFIG_VALUE_0="https://github.com/inclusionAI/AReno.git",
+    )
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=source, env=env, text=True).strip()
+
+    git("init", "-b", "rsi")
+    git("add", ".")
+    git("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", "test")
+    metadata = tmp_path / "areno-0.12.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text("Name: areno\nVersion: 0.12.0\n")
+    return source, env, metadata, git("rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("origin", ["editable", "git", "older", "unknown"])
+def test_rsi_compares_installed_commit_to_branch(tmp_path, rsi_remote, origin):
+    source, env, metadata, sha = rsi_remote
+    if origin == "editable":
+        info = {"dir_info": {"editable": True}, "url": source.as_uri()}
+    else:
+        info = {"vcs_info": {"vcs": "git", "commit_id": sha if origin == "git" else "1" * 40}}
+    if origin != "unknown":
+        (metadata / "direct_url.json").write_text(json.dumps(info))
+    result = subprocess.run(
+        ["bash", str(LAUNCHER), "--dry-run", "--ckpt", "a/b", "--prompt", "hello"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert f"rsi={sha}" in result.stdout
+    assert ("pip install" in result.stdout) == (origin in {"older", "unknown"})
+    assert not (tmp_path / "cache").exists()
+
+
+def test_rsi_installs_pi_once_without_user_input(tmp_path, rsi_remote):
+    _, env, _, sha = rsi_remote
     tools = tmp_path / "bin"
     tools.mkdir()
     scripts = {
         "node": "exit 0",
         "npm": "exit 1",
         "pi": "exit 1",  # Incompatible command on PATH.
-        "python": f'if [ "$1" = -m ] && [ "$2" = venv ]; then exit 42; fi\nexec "{sys.executable}" "$@"',
+        "python": f"""if [ "$1" = -m ]; then
+    test "$*" = "-m pip install -e . --no-build-isolation" || exit 1
+    test -f pyproject.toml || exit 1
+    exit 42
+fi
+exec "{sys.executable}" "$@"
+""",
         "curl": """case "$*" in *https://pi.dev/install.sh*) ;; *) exit 1;; esac
 while [ "$1" != -o ]; do shift; done
 echo install >> "$HOME/downloads"
@@ -44,11 +105,9 @@ INSTALL""",
     for name, body in scripts.items():
         (tools / name).write_text("#!/bin/sh\n" + body + "\n")
         (tools / name).chmod(0o700)
-    env = dict(
-        HOME=str(tmp_path),
+    env.update(
         PATH=f"{tools}:/usr/bin:/bin",
         PYTHON=str(tools / "python"),
-        ARENO_RSI_HOME=str(tmp_path / "cache"),
     )
     for _ in range(2):
         result = subprocess.run(
@@ -60,9 +119,10 @@ INSTALL""",
             text=True,
             timeout=10,
         )
-        assert result.returncode == 42, result.stderr  # Stop before installing AReno.
+        assert result.returncode == 42, result.stderr  # Intercept pip in the selected environment.
         assert "cache/pi/bin/pi" in result.stdout
     assert (tmp_path / "downloads").read_text() == "install\n"
+    assert (tmp_path / "cache/sources" / sha / "pyproject.toml").exists()
 
 
 @pytest.mark.parametrize("applied", [True, False])

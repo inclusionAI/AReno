@@ -419,16 +419,27 @@ See :doc:`../concepts/rsi` for an example of choosing training data and
 measuring whether an update helped.
 
 From this checkout, use a trusted tool-calling model and a concrete goal.
-A standalone copy of ``areno-rsi`` clones the ``rsi`` branch on first use.
-Set ``ARENO_RSI_SOURCE`` to use an existing checkout with the training routes.
-The launcher needs Bash, Python 3.10+, curl and a CUDA or Apple Silicon host
-prepared for the AReno installer. It first checks for a compatible Pi on
-PATH, in the Pi agent directory, and in the launcher cache. If needed, it
+The launcher needs Bash, Git, Python 3.10+, curl and a CUDA or Apple Silicon host.
+It checks for a compatible Pi on PATH, in the Pi agent directory, and in
+the launcher cache. If needed, it
 runs the `official Pi installer <https://pi.dev/>`_ non-interactively to
-install the latest release. The cache under ``ARENO_RSI_HOME`` (default
-``~/.cache/areno-rsi``) holds the virtual environment and any private Pi
-or Node installation. Use ``--no-install`` to require an existing Pi and
-Python environment. Use ``--dry-run`` to inspect the plan.
+install the latest release. Private Pi and Node installations live under
+``ARENO_RSI_HOME`` (default ``~/.cache/areno-rsi``).
+
+During testing, the target is the latest commit on the ``rsi`` branch of
+``inclusionAI/AReno``. The launcher compares it with the editable checkout's
+HEAD or the Git commit recorded by pip for ``PYTHON`` (default ``python3``).
+Matching commits skip pip. A release number alone cannot identify a commit.
+When necessary, the launcher clones the target commit into its cache and
+leaves your checkout untouched.
+
+If the installed commit is missing, unknown, or different, the launcher
+runs ``python -m pip install -e . --no-build-isolation`` in the target
+checkout using the current Python environment. Pip can install or update
+dependencies if the environment does not satisfy AReno's requirements.
+Use ``--dry-run`` to check the remote commit and preview the decision.
+Use ``--no-install`` to skip the remote check and both installations.
+For a standalone script, set ``ARENO_RSI_SOURCE`` to an existing checkout.
 
 .. code-block:: bash
 
