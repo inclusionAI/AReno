@@ -671,6 +671,9 @@ class DashboardState:
                         pid=pid,
                         cwd=str(item.get("cwd") or "") or None,
                     )
+                    # Runs can share a metrics directory and be discovered in the same scan.
+                    if isinstance(item.get("created_at"), (float, int)):
+                        job.created_at = dt.datetime.fromtimestamp(item["created_at"], tz=dt.timezone.utc).isoformat()
                     job.launch_config = dict(job.config)
                     job.config = {}
                     job.status = "running" if is_running else "exited"

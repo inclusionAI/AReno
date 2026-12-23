@@ -50,12 +50,44 @@ def env_command(as_json: bool) -> None:
 
 
 @click.command(name="check", context_settings={"help_option_names": ["-h", "--help"]})
-def check_command() -> None:
+@click.option("-v", "--verbose", is_flag=True, help="Show every check, including optional dependencies and setup tips.")
+def check_command(verbose: bool = False) -> None:
     """Check whether this machine is ready to run AReno."""
+
+    if not check_runtime(verbose=verbose):
+        raise click.exceptions.Exit(1)
+
+
+def check_runtime(*, verbose: bool = False) -> bool:
+    """Print the CLI or notebook readiness report and return whether all required checks passed."""
 
     report = collect_env()
     results = run_checks(report)
     failed = any(result.status == "FAIL" for result in results)
+    if verbose:
+        _print_detailed_checks(results, failed)
+        return not failed
+
+    for result in results:
+        if result.status == "FAIL":
+            click.echo(f"FAIL  {result.name} — {result.detail}")
+            if result.next_step:
+                click.echo(result.next_step)
+        elif result.status == "WARN" and result.name != "flash_attn import":
+            click.echo(f"WARN  {result.name} — {result.detail}")
+    if failed:
+        return False
+
+    if _is_mlx_platform(report):
+        click.echo("AReno ready | MLX | Metal")
+    elif "npu" in report:
+        click.echo(f"AReno ready | Ascend NPU | devices={report['npu']['device_count']}")
+    else:
+        click.echo(f"AReno ready | {report['gpus'][0]['name']} | CUDA {report['torch']['cuda_build']}")
+    return True
+
+
+def _print_detailed_checks(results: list[CheckResult], failed: bool) -> None:
     click.echo(f"AReno check: {'not ready' if failed else 'ready'}")
     click.echo()
     for result in results:
@@ -68,8 +100,6 @@ def check_command() -> None:
         click.echo("Next:")
         for step in next_steps:
             click.echo(f"  {step}")
-    if failed:
-        raise click.exceptions.Exit(1)
 
 
 def collect_env() -> dict[str, Any]:

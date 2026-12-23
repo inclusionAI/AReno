@@ -507,6 +507,18 @@ def test_bf16_native_packed_paged_bitwise_equivalence(kv_heads, dim, window):
         torch.testing.assert_close(decoded, actual[last], rtol=0, atol=0)
 
 
+@pytest.fixture(params=[None, 64 * 1024], ids=["device", "64KiB"])
+def native_tile_budget(request, monkeypatch):
+    from areno.accel.kernels import attention_tiles, native_attention
+
+    if request.param is not None:
+        major = torch.cuda.get_device_capability()[0]
+        monkeypatch.setattr(attention_tiles, "_device_limits", lambda device: (major, request.param))
+        # A larger GPU could otherwise run the oversized Triton backward unnoticed.
+        monkeypatch.setattr(native_attention, "_backward", None)
+
+
+@pytest.mark.usefixtures("native_tile_budget")
 @pytest.mark.parametrize("cache_blocks", [16, 32])
 @pytest.mark.parametrize("dim,scale", [(256, None), (512, 1.0)])
 def test_native_attention_packed_matches_every_decode_row(cache_blocks, dim, scale):
@@ -529,8 +541,11 @@ def test_native_attention_packed_matches_every_decode_row(cache_blocks, dim, sca
     torch.testing.assert_close(torch.cat(rows), expected, atol=0, rtol=0)
 
 
-@pytest.mark.parametrize("dim,value_dim,kv", [(256, 256, 4), (192, 128, 16), (512, 512, 2)])
-def test_packed_native_training_gradients(dim, value_dim, kv):
+@pytest.mark.usefixtures("native_tile_budget")
+@pytest.mark.parametrize(
+    "dim,value_dim,kv,window", [(256, 256, 4, None), (192, 128, 16, None), (512, 512, 2, None), (256, 256, 2, 17)]
+)
+def test_packed_native_training_gradients(dim, value_dim, kv, window):
     from areno.accel.kernels.native_attention import PackedAttention
 
     torch.manual_seed(91)
@@ -539,8 +554,9 @@ def test_packed_native_training_gradients(dim, value_dim, kv):
         for h, d in [(16, dim), (kv, dim), (kv, value_dim)]
     ]
     cu = torch.tensor([0, 47, 113], device=q.device, dtype=torch.int32)
-    actual = PackedAttention.apply(q, k, v, cu, -1, dim**-0.5)
-    ref = _varlen_reference(q.float(), k.float(), v.float(), cu, window_left=None, softmax_scale=dim**-0.5)
+    actual = PackedAttention.apply(q, k, v, cu, -1 if window is None else window, dim**-0.5)
+    ref = _varlen_reference(q.float(), k.float(), v.float(), cu, window_left=window, softmax_scale=dim**-0.5)
+    torch.testing.assert_close(actual.float(), ref, atol=0.012, rtol=0.012)
     g = torch.randn_like(actual)
     for got, want in zip(
         torch.autograd.grad(actual, (q, k, v), g), torch.autograd.grad(ref, (q, k, v), g.float()), strict=True

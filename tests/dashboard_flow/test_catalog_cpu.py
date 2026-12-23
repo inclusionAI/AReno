@@ -15,6 +15,13 @@ def metadata():
     return catalog()
 
 
+def test_installed_catalog_without_repository_files(tmp_path):
+    (tmp_path / "areno").symlink_to(ROOT / "areno", target_is_directory=True)
+    metadata = catalog(tmp_path)
+    assert metadata["image"] == "ghcr.io/inclusionai/areno:latest"
+    assert "gemma4" in {model["id"] for model in metadata["models"]}
+
+
 @pytest.fixture
 def request_config():
     return {
