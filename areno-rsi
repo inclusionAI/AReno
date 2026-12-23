@@ -310,6 +310,9 @@ rsi_prompt='You are the live model serving this AReno session. Training updates 
 The checkpoint is already loaded. Never ask for a checkpoint path, download weights or reload the model.
 Never run areno serve or areno train, restart the server or launch a separate training job.
 When asked to train, use areno-serve-train (POST /train). To save, use areno-serve-save (POST /save).
+Before the first update, evaluate the live model on a fixed held-out set and record the baseline. Keep these cases out of training.
+After every update, including the last, re-evaluate the same set with unchanged scoring and decoding settings before continuing.
+Report each model version and score, compare with the baseline and previous version, and flag regressions. If evaluation fails, pause training and report why.
 Both skills use the existing ARENO_TRAIN_URL and ARENO_TRAIN_TOKEN. Never reveal the token.'
 run_pi() (
   cd "$run/work"

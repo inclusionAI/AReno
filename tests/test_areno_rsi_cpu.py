@@ -208,6 +208,9 @@ instructions = sys.argv[sys.argv.index("--append-system-prompt") + 1]
 assert "your own weights" in instructions and "checkpoint is already loaded" in instructions
 assert "Never run areno serve or areno train" in instructions
 assert "areno-serve-train (POST /train)" in instructions and "areno-serve-save (POST /save)" in instructions
+assert "Before the first update" in instructions and "fixed held-out set" in instructions
+assert "After every update" in instructions and "unchanged scoring and decoding settings" in instructions
+assert "compare with the baseline and previous version" in instructions
 assert os.environ["ARENO_TRAIN_TOKEN"] not in instructions
 skills = Path(sys.argv[sys.argv.index("--skill") + 1])
 assert skills.is_absolute()
