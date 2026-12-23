@@ -168,6 +168,7 @@ from pathlib import Path
 def arg(key):
     return sys.argv[sys.argv.index(key) + 1]
 assert sys.argv[1] == "serve" and arg("--host") == "127.0.0.1"
+assert arg("--max-running-prompts") == "1"
 assert arg("--model-path") == str(Path("resolved").resolve())
 assert "ARENO_TRAIN_MAX_UPDATES" not in os.environ
 assert os.environ["ARENO_TRAIN_AUTOSAVE"] == "1"

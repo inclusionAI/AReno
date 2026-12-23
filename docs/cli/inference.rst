@@ -471,7 +471,9 @@ Use ``--print`` to run one prompt and exit. The launcher selects this mode
 automatically when standard input or output is redirected. This mode
 requires a prompt and copies Pi's output to ``pi.log``.
 
-The launcher starts a loopback LoRA server, waits for authenticated
+The launcher starts a loopback LoRA server with ``--max-running-prompts 1``
+so the KV cache only needs space for one active sequence. Additional
+samples wait for that slot. The launcher waits for authenticated
 ``GET /train/status``, and starts Pi in a fresh run directory with the
 ``areno-serve-train`` skill. Chat requests with ``stream=true`` get buffered
 OpenAI-compatible SSE events after generation, including tool calls.

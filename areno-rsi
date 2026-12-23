@@ -126,7 +126,7 @@ fi
 if ((dry)); then
   printf 'python=%s pi=auto interactive=%s hub=%s ckpt=%s\n' "$python" "$interactive" "$hub" "$ckpt"
   if ((need_pip)); then printf 'python -m pip install -e . --no-build-isolation\n'; fi
-  printf 'resolve checkpoint -> areno serve (localhost, LoRA) -> Pi (user prompt, areno-serve-train available)\n'
+  printf 'resolve checkpoint -> areno serve --max-running-prompts 1 (localhost, LoRA) -> Pi (user prompt, areno-serve-train available)\n'
   exit 0
 fi
 root=$(cd "$root" && pwd -P) || die "set ARENO_RSI_SOURCE to an AReno checkout"
@@ -241,7 +241,7 @@ export ARENO_TRAIN_URL="http://127.0.0.1:$port"
 ARENO_TRAIN_TOKEN=$("$python" -c 'import secrets;print(secrets.token_urlsafe(32))')
 export ARENO_TRAIN_TOKEN
 serve=(--model-path "$model" --base-model-name-or-path "$ckpt" --host 127.0.0.1 --port "$port"
-       --tp-size 1 --world-size 1 --attn-backend native --disable-thinking --lora-rank 8)
+       --tp-size 1 --world-size 1 --max-running-prompts 1 --attn-backend native --disable-thinking --lora-rank 8)
 if [[ -n "$adapter" ]]; then serve+=(--lora-adapter-path "$adapter"); fi
 (
   cd "$root"
