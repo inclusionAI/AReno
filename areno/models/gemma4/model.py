@@ -53,6 +53,7 @@ from areno.engine.layers.linear import (
     QKVParallelLinear,
     RowParallelLinear,
     _areno_linear_forward,
+    batch_invariant_prefill_context,
     mark_tensor_parallel_parameter,
 )
 from areno.engine.layers.norm import RMSNorm
@@ -69,6 +70,7 @@ from areno.engine.parallel.context import get_tp_context
 from areno.engine.runtime.metadata import InferMeta, TrainMeta
 from areno.engine.runtime.recompute import checkpoint_layer
 from areno.engine.runtime.routing_replay import resolve_softmax_routes
+from areno.engine.shared_prompt_kv import SharedPromptKVCapability
 from areno.models.base import CausalLMOutput, ModelAdapter
 from areno.models.gemma4.checkpoint import checkpoint_spec
 from areno.models.gemma4_utils import text_embedding_ids
@@ -653,23 +655,37 @@ class Gemma4ForCausalLM(nn.Module):
             self.per_layer_projection_norm = RMSNorm(self.hidden_size_per_layer_input, config.rms_norm_eps)
             # Static scales used when combining the embedding signal with the
             # projected hidden state (1/sqrt(2) preserves variance of the sum).
-            self.register_buffer("per_layer_input_scale", torch.rsqrt(torch.tensor(2.0)), persistent=False)
-            self.register_buffer("per_layer_projection_scale", torch.tensor(config.hidden_size**-0.5), persistent=False)
-            self.embed_per_layer_scale = math.sqrt(self.hidden_size_per_layer_input)
+            self.per_layer_input_scale = 2.0**-0.5
+            self.per_layer_projection_scale = config.hidden_size**-0.5
+            self.register_buffer(
+                "embed_per_layer_scale",
+                torch.tensor(math.sqrt(self.hidden_size_per_layer_input), dtype=config.dtype),
+                persistent=False,
+            )
         else:
             # PLE disabled -- keep attribute slots populated with no-ops so the
             # forward path can branch without missing attributes.
             self.embed_tokens_per_layer = None
             self.per_layer_model_projection = None
             self.per_layer_projection_norm = None
-            self.register_buffer("per_layer_input_scale", torch.tensor(1.0), persistent=False)
-            self.register_buffer("per_layer_projection_scale", torch.tensor(1.0), persistent=False)
+            self.per_layer_input_scale = 1.0
+            self.per_layer_projection_scale = 1.0
             self.embed_per_layer_scale = 1.0
-        self.layers = nn.ModuleList([Gemma4DecoderLayer(config, i) for i in range(config.num_hidden_layers)])
+        self.layers = nn.ModuleList()
+        rotary_embeddings: dict[str, Gemma4RotaryEmbedding] = {}
+        for layer_idx in range(config.num_hidden_layers):
+            layer = Gemma4DecoderLayer(config, layer_idx)
+            attention = layer.self_attn
+            attention.rope = rotary_embeddings.setdefault(attention.layer_type, attention.rope)
+            self.layers.append(layer)
         self.norm = RMSNorm(config.hidden_size, config.rms_norm_eps)
         self.lm_head = VocabParallelLMHead(config.hidden_size, config.vocab_size, dtype=config.dtype)
+        if config.tie_word_embeddings:
+            self.lm_head.weight = self.embed_tokens.weight
         # Gemma scales embeddings by sqrt(hidden_size) before the first layer.
-        self.embed_scale = math.sqrt(config.hidden_size)
+        self.register_buffer(
+            "embed_scale", torch.tensor(math.sqrt(config.hidden_size), dtype=config.dtype), persistent=False
+        )
         self.final_logit_softcapping = config.final_logit_softcapping
         self.vision_tower = None
         self.audio_tower = None
@@ -846,13 +862,18 @@ class Gemma4ForCausalLM(nn.Module):
         hidden_states = self._apply_multimodal_features(hidden_states, input_ids, features)
         # Build per-layer PLE inputs (or None when PLE disabled). Wrapped in a
         # dynamo-disabled helper because the gather/reshape is data-dependent.
-        per_layer_inputs = _gemma4_per_layer_inputs_no_compile(self, hidden_states, embedding_ids)
+        # Shared prompt admission changes both prefill and decode batch sizes.
+        invariant_inference = (
+            infer_meta is not None and get_tp_context().world_size == 1 and not self.config.enable_moe_block
+        )
+        with batch_invariant_prefill_context(invariant_inference):
+            per_layer_inputs = _gemma4_per_layer_inputs_no_compile(self, hidden_states, embedding_ids)
         use_sequence_parallel = bool(train_meta is not None and train_meta.sequence_parallel)
         if use_sequence_parallel:
             hidden_states = scatter_to_sequence_parallel_region(hidden_states)
             if per_layer_inputs is not None:
                 per_layer_inputs = scatter_to_sequence_parallel_region(per_layer_inputs)
-        with sequence_parallel_region(use_sequence_parallel):
+        with sequence_parallel_region(use_sequence_parallel), batch_invariant_prefill_context(invariant_inference):
             # Cache K/V tensors that the tail KV-shared layers will consume.
             shared_kv_by_layer: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
             for layer_idx, layer in enumerate(self.layers):
@@ -881,7 +902,10 @@ class Gemma4ForCausalLM(nn.Module):
                 if kv_for_share is not None:
                     shared_kv_by_layer[layer_idx] = kv_for_share
             hidden_states = self.norm(hidden_states)
-            logits_shard = None if defer_lm_head else self.lm_head(hidden_states)
+            lm_head_hidden_states = hidden_states
+            if infer_meta is not None and infer_meta.prefill_logits_indices is not None:
+                lm_head_hidden_states = hidden_states.index_select(1, infer_meta.prefill_logits_indices)
+            logits_shard = None if defer_lm_head else self.lm_head(lm_head_hidden_states)
             if logits_shard is not None and self.final_logit_softcapping:
                 # Gemma uses tanh-based logit softcap to limit extreme values.
                 cap = float(self.final_logit_softcapping)
@@ -1019,8 +1043,8 @@ class Gemma4ForCausalLM(nn.Module):
             positions = _gemma4_tensor(features, "video_position_ids", device, torch.long)
             if pixel_values is None or positions is None or self.vision_tower is None:
                 return None
-            flat_pixels = pixel_values.flatten(0, 1)
-            flat_positions = positions.flatten(0, 1)
+            flat_pixels = pixel_values.flatten(0, 1) if pixel_values.ndim == 4 else pixel_values
+            flat_positions = positions.flatten(0, 1) if positions.ndim == 4 else positions
             if unified:
                 embeds = self.vision_tower(flat_pixels, flat_positions)
                 embeds = embeds[~(flat_positions == -1).all(dim=-1)]
@@ -1075,9 +1099,7 @@ class Gemma4ForCausalLM(nn.Module):
         """Combine projected hidden states with PLE embeddings (variance-preserving)."""
         if self.per_layer_model_projection is None:
             return None
-        projected = self.per_layer_model_projection(hidden_states) * self.per_layer_projection_scale.to(
-            hidden_states.device
-        )
+        projected = self.per_layer_model_projection(hidden_states) * self.per_layer_projection_scale
         projected = projected.reshape(
             *hidden_states.shape[:-1], self.config.num_hidden_layers, self.hidden_size_per_layer_input
         )
@@ -1088,7 +1110,7 @@ class Gemma4ForCausalLM(nn.Module):
             return projected
         # Average the projection and the PLE embedding (scaled by 1/sqrt(2)) so
         # the combined signal keeps unit variance.
-        return (projected + per_layer_inputs) * self.per_layer_input_scale.to(hidden_states.device)
+        return (projected + per_layer_inputs) * self.per_layer_input_scale
 
     def set_kv_caches(
         self, kv_caches: list[tuple[torch.Tensor, torch.Tensor]], *, num_slots: int | None = None
@@ -1102,6 +1124,16 @@ class Gemma4ForCausalLM(nn.Module):
             # KV-shared layers point at the cache of the layer they share with.
             k_cache, v_cache = kv_caches[shared_idx if shared_idx is not None else layer_idx]
             layer.self_attn.set_kv_cache(k_cache, v_cache)
+
+    @torch.no_grad()
+    def copy_kv_cache_page(self, source: int, destination: int, valid_tokens: int) -> None:
+        """Copy a prompt tail once for each distinct layer cache."""
+        for layer in self.layers:
+            attention = layer.self_attn
+            if attention.kv_shared_layer_index is not None:
+                continue
+            attention.k_cache[destination, :valid_tokens].copy_(attention.k_cache[source, :valid_tokens])
+            attention.v_cache[destination, :valid_tokens].copy_(attention.v_cache[source, :valid_tokens])
 
     @torch.no_grad()
     def prepare_infer_weights(self) -> None:
@@ -1350,6 +1382,7 @@ class Gemma4Adapter(ModelAdapter):
     """Adapter glue for both Gemma4 LM and Gemma4 multimodal trunks."""
 
     name = "gemma4"
+    shared_prompt_kv = SharedPromptKVCapability(allow_prompt_features=True)
 
     def match_hf_config(self, hf_config: dict[str, Any]) -> bool:
         architectures = set(hf_config.get("architectures") or [])

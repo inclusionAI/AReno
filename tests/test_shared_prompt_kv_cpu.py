@@ -21,9 +21,13 @@ def test_shared_prompt_kv_capabilities_cover_validated_families():
     assert qwen35_vl is not None
     assert qwen35_vl.allow_prompt_features
 
+    gemma4 = shared_prompt_kv_capability(_model("gemma4"))
+    assert gemma4 is not None
+    assert gemma4.allow_prompt_features
+
 
 def test_shared_prompt_kv_capabilities_fall_back_for_unknown_and_moe_models():
-    assert shared_prompt_kv_capability(_model("gemma4")) is None
+    assert shared_prompt_kv_capability(_model("gemma4", enable_moe_block=True)) is None
     assert shared_prompt_kv_capability(_model("unknown")) is None
     assert shared_prompt_kv_capability(_model("qwen3_moe")) is None
     assert shared_prompt_kv_capability(_model("qwen3", enable_moe_block=True)) is None
