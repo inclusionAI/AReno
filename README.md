@@ -28,11 +28,12 @@ AReno's mission is to make LLM RL **accessible** for a broad community of resear
 
 ## Recursive self-improvement with `areno-rsi`
 
-Run [`areno-rsi`](areno-rsi) from the repo root with a checkpoint and a prompt. It reuses a compatible Pi or installs one from [pi.dev](https://pi.dev/), serves the model locally with AReno, and passes your prompt directly to Pi. Pi can use the training skill to update the model it runs on.
+Run [`areno-rsi`](areno-rsi) from any directory in Bash or Zsh. It serves your checkpoint locally with AReno and sends your prompt to [Pi](https://pi.dev/). Pi can use the training skill to update the model it runs on.
 
 ```bash
-./areno-rsi --ckpt Qwen/Qwen3-4B \
-  --prompt 'Improve at fraction addition. Check answers with Python, train on verified corrections, and compare held-out accuracy before and after.'
+bash <(curl -fsSL https://raw.githubusercontent.com/inclusionAI/AReno/rsi/areno-rsi) \
+  --ckpt Qwen/Qwen3-4B \
+  --prompt 'Improve at fraction addition. Verify answers with Python and compare held-out accuracy before and after training.'
 ```
 
 Pi stays open for follow-ups in a terminal. Use `--print` to run once and exit. See [RSI in Concepts](https://asystem-ai.io/docs/areno/concepts/rsi.html) ([source](docs/concepts/rsi.rst)) for feedback, evaluation, and checkpoints.
