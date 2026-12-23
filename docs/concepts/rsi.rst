@@ -22,11 +22,16 @@ See :ref:`rsi-launcher` for setup and usage.
 Feedback and evaluation
 -----------------------
 
-The launcher instructs Pi to measure a baseline on a fixed held-out set
-before training. Pi keeps those cases out of training and repeats the
-evaluation after each update with the same scoring criteria and decoding
-settings. It reports each version and score, flags regressions against the
-baseline and previous version, and pauses training if evaluation fails.
+The launcher instructs Pi to run ``areno-serve-eval`` before training and
+after every update. The skill sends each held-out prompt to the live model
+in a fresh conversation and scores the response separately. It checks
+that the model version stayed fixed throughout the evaluation.
+
+Pi keeps evaluation cases out of training and compares each score with
+the baseline and previous version. If evaluation fails, Pi should pause
+training. At exit, the launcher shows recorded scores and warns about
+missing versions. The server accepts training requests independently of
+these checks.
 
 The ``areno-serve-train`` skill submits feedback to ``POST /train`` in two forms.
 

@@ -23,15 +23,7 @@ Check that the task, accepted feedback source and update budget are clear. Defau
 
 ## Evaluate your own live model
 
-Before training and after each completed update, send each held-out question to the same server in a fresh request. Replace `<question>` with the task input using a JSON encoder. Keep Pi history, tools, reference answers and the training token out of the request.
-
-```bash
-curl -fsS --noproxy '*' "$ARENO_TRAIN_URL/v1/chat/completions" \
-  -H 'Content-Type: application/json' \
-  -d '{"messages":[{"role":"user","content":"<question>"}],"temperature":0,"stream":false}'
-```
-
-Score `choices[0].message.content` separately. Use the same questions, scoring and decoding settings for each version. If inference or scoring fails, pause training and report the failure. Keep evaluation cases out of training blocks.
+In `areno-rsi`, run `areno-serve-eval` before the first training block and after every completed update, including the last. Wait for its measured score before moving on. Keep held-out cases out of training and pause if evaluation fails.
 
 ## Choose one block
 

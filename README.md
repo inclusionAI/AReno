@@ -36,6 +36,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/inclusionAI/AReno/main/areno
   --prompt 'Use areno-serve-train to train yourself on high-precision floating-point division, then save your checkpoint with areno-serve-save.'
 ```
 
+Pi uses [areno-serve-eval](.agents/skills/areno-serve-eval/SKILL.md) to measure a baseline and check each update. At exit, the launcher reports scores and flags missing evaluations.
+
 Pi stays open for follow-ups in a terminal. Use `--print` to run once and exit. See [RSI in Concepts](https://asystem-ai.io/docs/areno/concepts/rsi.html) ([source](docs/concepts/rsi.rst)) for feedback, evaluation, and checkpoints.
 
 ## Agent skills

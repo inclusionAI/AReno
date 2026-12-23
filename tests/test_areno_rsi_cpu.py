@@ -30,7 +30,12 @@ def main_remote(tmp_path):
     # Exercise Git and editable-install metadata without contacting GitHub.
     source = tmp_path / "upstream repo"
     source.mkdir()
-    for name in ("pyproject.toml", "areno/cli/serve_train.py", ".agents/skills/areno-serve-train/SKILL.md"):
+    for name in (
+        "pyproject.toml",
+        "areno/cli/serve_train.py",
+        ".agents/skills/areno-serve-train/SKILL.md",
+        ".agents/skills/areno-serve-eval/scripts/eval.py",
+    ):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         (source / name).touch()
     env = dict(
@@ -150,6 +155,8 @@ def test_rsi_launch_and_check_real_status(tmp_path, mode, applied, from_file, mo
         "areno/cli/serve_train.py",
         ".agents/skills/areno-serve-train/SKILL.md",
         ".agents/skills/areno-debug-runtime/SKILL.md",
+        ".agents/skills/areno-serve-eval/SKILL.md",
+        ".agents/skills/areno-serve-eval/scripts/eval.py",
     ]:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).touch()
@@ -211,13 +218,15 @@ assert "areno-serve-train (POST /train)" in instructions and "areno-serve-save (
 assert "Before the first update" in instructions and "fixed held-out set" in instructions
 endpoint = models["providers"]["areno"]["baseUrl"] + "/chat/completions"
 assert f"POST {endpoint}" in instructions and "choices[0].message.content" in instructions
-payload = json.loads(next(line for line in instructions.splitlines() if line.startswith("{")))
-assert payload == {"messages": [{"role": "user", "content": "<question>"}], "temperature": 0, "stream": False}
-assert "After every update" in instructions and "unchanged scoring and decoding settings" in instructions
+assert "use areno-serve-eval" in instructions and 'python3 "$ARENO_EVAL_SCRIPT" eval.jsonl' in instructions
+assert instructions.index("use areno-serve-eval") < instructions.index("POST /train") < instructions.index("After every update")
+assert "unchanged scoring and decoding settings" in instructions
 assert "compare with the baseline and previous version" in instructions
 assert os.environ["ARENO_TRAIN_TOKEN"] not in instructions
 skills = Path(sys.argv[sys.argv.index("--skill") + 1])
 assert skills.is_absolute()
+assert Path(os.environ["ARENO_EVAL_SCRIPT"]) == skills / "areno-serve-eval/scripts/eval.py"
+assert Path(os.environ["ARENO_EVAL_LOG"]) == agent.parent / "eval-results.jsonl"
 assert (skills / "areno-debug-runtime/SKILL.md").is_file()
 assert Path(os.environ["SKILL_DIR"]) == skills / "areno-serve-train"
 assert (skills / "areno-serve-train/SKILL.md").is_file()
@@ -237,6 +246,15 @@ if b"apply update" in prompt:
     adapter.mkdir()
     (adapter/"adapter_config.json").touch()
     (adapter/"adapter_model.safetensors").touch()
+    if "--print" in sys.argv:
+        import urllib.request
+        req = urllib.request.Request(os.environ["ARENO_TRAIN_URL"] + "/train/status",
+            headers={"Authorization": "Bearer " + os.environ["ARENO_TRAIN_TOKEN"]})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req) as resp:
+            state = json.load(resp)
+        with open(os.environ["ARENO_EVAL_LOG"], "w") as results:
+            for version in (0, 1):
+                print(json.dumps(dict(state, version=version, score=version/2)), file=results)
 """
     )
     for cmd in bin_dir.iterdir():
@@ -290,6 +308,13 @@ if b"apply update" in prompt:
     assert next(tmp_path.glob("runs/rsi/run.*/received.txt")).read_bytes() == prompt.encode()
     state = json.loads(next(tmp_path.glob("runs/rsi/run.*/result.json")).read_text())
     assert state["version"] == int(applied)
+    if applied and mode in {"print", "pipe"}:
+        assert "Held-out scores: v0=0.0000, v1=0.5000" in output
+        assert "no areno-serve-eval result" not in result.stderr
+    elif applied:
+        assert "no areno-serve-eval result for version(s) 0, 1" in result.stderr
+    else:
+        assert "no areno-serve-eval result" not in result.stderr
     assert not list(tmp_path.rglob("injected"))
     with pytest.raises(ProcessLookupError):
         os.kill(state["pid"], 0)
