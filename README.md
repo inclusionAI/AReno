@@ -32,7 +32,7 @@ Run [`areno-rsi`](areno-rsi) from any directory in Bash or Zsh. It serves your c
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/inclusionAI/AReno/main/areno-rsi) \
-  --ckpt Qwen/Qwen3.5-4B \
+  --ckpt Qwen/Qwen3.5-9B \
   --prompt 'Use areno-serve-train to train yourself on high-precision floating-point division, then save your checkpoint with areno-serve-save.'
 ```
 
