@@ -24,7 +24,9 @@ def test_rsi_dry_run(tmp_path):
 
 
 @pytest.mark.parametrize("applied", [True, False])
-def test_rsi_launch_and_check_real_status(tmp_path, applied):
+@pytest.mark.parametrize("from_file", [True, False])
+def test_rsi_launch_and_check_real_status(tmp_path, applied, from_file, monkeypatch):
+    monkeypatch.delenv("ARENO_TRAIN_MAX_UPDATES", raising=False)
     root = tmp_path / "source with spaces"
     cli = root / "areno/cli"
     cli.mkdir(parents=True)
@@ -52,7 +54,8 @@ def arg(key):
     return sys.argv[sys.argv.index(key) + 1]
 assert sys.argv[1] == "serve" and arg("--host") == "127.0.0.1"
 assert arg("--model-path") == str(Path("resolved").resolve())
-assert os.environ["ARENO_TRAIN_MAX_UPDATES"] == "2"
+assert "ARENO_TRAIN_MAX_UPDATES" not in os.environ
+assert os.environ["ARENO_TRAIN_AUTOSAVE"] == "1"
 ckpt = Path(os.environ["ARENO_TRAIN_DIR"]) / "peft"
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -78,8 +81,10 @@ assert models["providers"]["areno"]["baseUrl"] == os.environ["ARENO_TRAIN_URL"] 
 assert sys.argv[sys.argv.index("--model")+1] == "areno/policy"
 assert Path(os.environ["SKILL_DIR"], "SKILL.md").is_file()
 assert not os.getenv("HF_TOKEN") and not os.getenv("ARENO_VLM_API_KEY")
-assert "/skill:areno-serve-train" in sys.argv[-1] and "$(touch injected)" in sys.argv[-1]
-if "apply update" in sys.argv[-1]:
+assert sys.argv[-1] == "--print"
+prompt = sys.stdin.buffer.read()
+(agent.parent / "received.txt").write_bytes(prompt)
+if b"apply update" in prompt:
     adapter = agent.parent/"checkpoints/peft"
     adapter.mkdir()
     (adapter/"adapter_config.json").touch()
@@ -89,7 +94,9 @@ if "apply update" in sys.argv[-1]:
     for cmd in bin_dir.iterdir():
         cmd.chmod(0o700)
     goal = tmp_path / "goal.txt"
-    goal.write_text("中文 $(touch injected)\n" + ("apply update" if applied else "do nothing"))
+    prompt = ("@example" if from_file else "--help") + " 中文 $(touch injected)\n"
+    prompt += ("apply update" if applied else "do nothing") + "\n\n"
+    goal.write_text(prompt)
     env = dict(
         os.environ,
         PYTHON=sys.executable,
@@ -107,10 +114,8 @@ if "apply update" in sys.argv[-1]:
             "modelscope",
             "--ckpt",
             "org/ckpt",
-            "--updates",
-            "2",
-            "--prompt-file",
-            str(goal),
+            "--prompt-file" if from_file else "--prompt",
+            str(goal) if from_file else prompt,
         ],
         cwd=tmp_path,
         env=env,
@@ -118,7 +123,8 @@ if "apply update" in sys.argv[-1]:
         capture_output=True,
         timeout=15,
     )
-    assert (result.returncode == 0) == applied, result.stderr
+    assert result.returncode == 0, result.stderr
+    assert next(tmp_path.glob("runs/rsi/run.*/received.txt")).read_bytes() == prompt.encode()
     state = json.loads(next(tmp_path.glob("runs/rsi/run.*/result.json")).read_text())
     assert state["version"] == int(applied)
     assert not list(tmp_path.rglob("injected"))

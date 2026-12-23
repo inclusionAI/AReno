@@ -422,15 +422,15 @@ private Node 22.19 runtime if necessary. Use ``--no-install`` to reuse
 
 .. code-block:: bash
 
-   ./areno-rsi --ckpt Qwen/Qwen3-4B --model-hub hf \
+   ./areno-rsi --ckpt Qwen/Qwen3-4B \
      --prompt 'Make ten short arithmetic exercises and check answers with Python. Train one SFT block on eight, then evaluate the two held-out exercises.'
 
 Pass a local directory, or a model ID from Hugging Face or ModelScope
 (``--model-hub modelscope``). Use ``--prompt-file goal.txt`` for a longer
-instruction. For a visual judge, set ``ARENO_VLM_BASE_URL`` and the optional
-``ARENO_VLM_API_KEY`` before passing ``--judge-model NAME``. This gives the
-agent access to the judge credential and endpoint. Pi must implement
-the task-specific grading and verification. No visual judge runs by default.
+instruction. The launcher passes your prompt directly to Pi on standard
+input. Specify any judge, training schedule and stopping criteria in the
+prompt. The launcher makes the training skill available to Pi without
+invoking it automatically.
 
 The launcher starts a loopback LoRA server, waits for authenticated
 ``GET /train/status``, and starts Pi in a fresh run directory with the
@@ -440,11 +440,9 @@ Pi has local shell access. The private configuration and work directory
 do not sandbox filesystem or network access. Run untrusted tasks in an
 isolated environment.
 
-Each invocation sets ``ARENO_TRAIN_AUTOSAVE=1`` and limits updates via
-``ARENO_TRAIN_MAX_UPDATES`` (one by default for the launcher, configurable
-with ``--updates N``). Outside the launcher, the defaults are no autosave
-and no update limit. The launcher checks the server's reported version
-and saved PEFT files, then stops its server. It exits nonzero if no update
-was saved. Check ``runs/rsi/run.*/result.json``, ``pi.log`` and ``serve.log``.
+The launcher enables autosave and leaves the update count open by default.
+Pi can finish successfully without training. If weights changed, the launcher
+checks the saved PEFT files before stopping its server.
+Check ``runs/rsi/run.*/result.json``, ``pi.log`` and ``serve.log``.
 A saved update does not establish a quality gain. Use ``--adapter PATH``
 with the same base model to continue from a saved adapter.
