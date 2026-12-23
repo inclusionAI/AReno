@@ -198,3 +198,41 @@ def test_steady_state_ranking_and_dashboard_report(tmp_path, monkeypatch):
         finally:
             httpd.shutdown()
             thread.join()
+
+
+def test_serve_train_client_sends_one_authenticated_block(tmp_path, monkeypatch):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    calls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            calls.append((self.path, self.headers["Authorization"], json.loads(body)))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"version":1}')
+
+    script = SKILLS / "areno-serve-train/scripts/train.py"
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        monkeypatch.setenv("ARENO_TRAIN_URL", f"http://127.0.0.1:{server.server_port}")
+        monkeypatch.setenv("ARENO_TRAIN_TOKEN", "test-token")
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for mode in ("rollout", "train"):
+                result = subprocess.run(
+                    [sys.executable, str(script), mode],
+                    input='{"prompt":"test"}',
+                    cwd=tmp_path,
+                    capture_output=True,
+                    check=True,
+                    text=True,
+                    timeout=10,
+                )
+                assert json.loads(result.stdout)["version"] == 1
+                assert "test-token" not in result.stdout + result.stderr
+        finally:
+            server.shutdown()
+            thread.join()
+    assert calls == [(path, "Bearer test-token", {"prompt": "test"}) for path in ("/train/rollout", "/train")]

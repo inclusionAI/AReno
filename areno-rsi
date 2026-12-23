@@ -1,0 +1,326 @@
+#!/usr/bin/env bash
+# Bootstrap a trainable AReno server and run one local Pi session.
+set -euo pipefail
+umask 077
+
+usage() {
+  cat <<'HELP'
+Usage: ./areno-rsi --ckpt PATH_OR_REPO [--prompt 'learning goal' | --prompt-file goal.txt]
+In a terminal, Pi stays interactive after the first prompt. You can also type it in Pi.
+Options:
+  --model-hub hf|modelscope    Source for remote checkpoints (default modelscope)
+  --adapter PATH               Continue from a local PEFT adapter
+  --port PORT                  Loopback port (default automatically selected)
+  --output DIR                 Parent of the private run directory (default runs/rsi)
+  --print                      Run one prompt and exit (automatic without a terminal)
+  --no-install                 Skip AReno and Pi installation
+  --dry-run                    Print the plan without setup, downloads or execution
+Requires Python 3.10+, curl and a supported CUDA or Apple Silicon host.
+Pi executes local shell commands. Use only trusted checkpoints and goals.
+HELP
+}
+
+die() { printf 'areno-rsi: %s\n' "$*" >&2; exit 1; }
+ckpt='' goal='' goal_file='' adapter='' port=0 hub=modelscope
+output="$PWD/runs/rsi"
+install=1 dry=0 interactive=0
+if [[ -t 0 && -t 1 ]]; then interactive=1; fi
+while (($#)); do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --no-install) install=0; shift; continue ;;
+    --print) interactive=0; shift; continue ;;
+    --dry-run) dry=1; shift; continue ;;
+  esac
+  (($# >= 2)) || die "missing value for $1"
+  case "$1" in
+    --ckpt) ckpt=$2 ;;
+    --model-hub) hub=$2 ;;
+    --prompt) goal=$2 ;;
+    --prompt-file) goal_file=$2 ;;
+    --adapter) adapter=$2 ;;
+    --port) port=$2 ;;
+    --output) output=$2 ;;
+    *) die "unknown option $1 (see --help)" ;;
+  esac
+  shift 2
+done
+[[ -n "$ckpt" ]] || die "--ckpt is required"
+[[ "$hub" = hf || "$hub" = modelscope ]] || die "invalid --model-hub"
+if [[ ! "$port" =~ ^[0-9]{1,5}$ ]] || ((10#$port > 65535)); then die "invalid --port"; fi
+if [[ -n "$goal_file" ]]; then
+  [[ -z "$goal" && -r "$goal_file" ]] || die "provide one readable --prompt-file or --prompt"
+  goal=$(cat < "$goal_file" && printf .)
+  goal=${goal%.}
+fi
+if ((!interactive)) || [[ -n "$goal_file" || -n "$goal" ]]; then
+  [[ -n "${goal//[[:space:]]/}" ]] || die "--prompt or --prompt-file is required"
+fi
+if [[ -d "$ckpt" ]]; then
+  ckpt=$(cd -- "$ckpt" && pwd -P)
+elif [[ "$ckpt" == /* || "$ckpt" == .* ]]; then
+  die "checkpoint directory not found: $ckpt"
+fi
+if [[ -n "$adapter" ]]; then
+  [[ -d "$adapter" ]] || die "adapter directory not found"
+  adapter=$(cd -- "$adapter" && pwd -P)
+fi
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+cache=${ARENO_RSI_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/areno-rsi}
+python=$(command -v "${PYTHON:-python3}") || die "Python 3.10+ required"
+[[ "$python" = /* ]] || python="$PWD/$python"
+"$python" -c 'import sys; sys.exit(sys.version_info < (3, 10))' || die "Python 3.10+ required"
+
+# Inspect the selected interpreter outside the checkout. An in-tree egg-info
+# directory can otherwise hide the actual installation.
+installed=$(cd / && "$python" - <<'PY'
+import json
+from importlib.metadata import PackageNotFoundError, distribution
+from urllib.parse import unquote, urlsplit
+
+try:
+    info = json.loads(distribution("areno").read_text("direct_url.json") or "{}")
+except PackageNotFoundError:
+    info = {}
+if info.get("dir_info", {}).get("editable"):
+    print(unquote(urlsplit(info["url"]).path))
+elif info.get("vcs_info", {}).get("vcs") == "git":
+    print(info["vcs_info"]["commit_id"])
+PY
+)
+if [[ ! -f "$root/areno/cli/serve_train.py" ]]; then
+  root=${ARENO_RSI_SOURCE:-$cache/AReno-main}
+  if [[ ! -d "$root" && -d "$installed" ]]; then root=$installed; fi
+fi
+
+repo=https://github.com/inclusionAI/AReno.git
+branch=main
+need_pip=0
+if ((install)); then
+  latest=$(git ls-remote --exit-code "$repo" "refs/heads/$branch" | cut -f1) || die "cannot check the remote $branch branch"
+  [[ "$latest" =~ ^[0-9a-f]{40}$ ]] || die "invalid $branch commit"
+  installed_path=''
+  if [[ -d "$installed" ]]; then
+    installed_path=$installed
+    installed=$(git -C "$installed" rev-parse HEAD 2>/dev/null || true)
+  fi
+  printf 'AReno installed=%s %s=%s\n' "${installed:-unknown}" "$branch" "$latest"
+  if [[ "$installed" != "$latest" ]]; then need_pip=1; fi
+  # Never pull into a user's working tree. Pin a separate source directory
+  # when the launcher checkout is behind the remote branch.
+  if [[ $(git -C "$root" rev-parse HEAD 2>/dev/null || true) != "$latest" ]]; then
+    if [[ "$installed" = "$latest" && -n "$installed_path" ]]; then
+      root=$installed_path
+    else
+      root="$cache/sources/$latest"
+    fi
+    if ((!dry)) && [[ ! -e "$root" ]]; then
+      mkdir -p "$cache/sources"
+      git clone --depth 1 --branch "$branch" "$repo" "$root"
+    fi
+  fi
+  if ((!dry)); then
+    [[ $(git -C "$root" rev-parse HEAD) = "$latest" ]] || die "$branch changed during checkout, retry"
+  fi
+fi
+if ((dry)); then
+  printf 'python=%s pi=auto interactive=%s hub=%s ckpt=%s\n' "$python" "$interactive" "$hub" "$ckpt"
+  if ((need_pip)); then printf 'python -m pip install -e . --no-build-isolation\n'; fi
+  printf 'resolve checkpoint -> areno serve --max-running-prompts 1 (localhost, LoRA) -> Pi (user prompt, areno-serve-train available)\n'
+  exit 0
+fi
+root=$(cd "$root" && pwd -P) || die "set ARENO_RSI_SOURCE to an AReno checkout"
+mkdir -p "$output"
+run=$(mktemp -d "$(cd "$output" && pwd -P)/run.XXXXXXXX")
+mkdir "$run"/{agent,home,work,checkpoints}
+printf 'AReno RSI run: %s\n' "$run"
+skill="$root/.agents/skills/areno-serve-train"
+[[ -f "$skill/SKILL.md" && -f "$root/areno/cli/serve_train.py" ]] || die "use the AReno checkout containing /train and areno-serve-train"
+
+# Pi's managed launcher normally finds its own Node via HOME. Pi runs with
+# a private HOME below, so keep the original runtime discoverable on PATH.
+[[ "$cache" = /* ]] || cache="$PWD/$cache"
+managed_node="${XDG_DATA_HOME:-$HOME/.local/share}/pi-node/current/bin"
+if [[ -x "$managed_node/node" ]]; then export PATH="$managed_node:$PATH"; fi
+if [[ -x "$cache/node/bin/node" ]]; then export PATH="$cache/node/bin:$PATH"; fi
+
+pi_ready() {
+  local help
+  [[ -x "$1" ]] || return 1
+  help=$(env -i PATH="$PATH" HOME="$run/home" PI_CODING_AGENT_DIR="$run/agent" PI_OFFLINE=1 "$1" --help 2>/dev/null) || return 1
+  [[ "$help" = *--no-mcp* && "$help" = *--skill* && "$help" = *--offline* ]]
+}
+
+install_pi() {
+  # The official installer asks for a terminal to install Node. Bootstrap a
+  # private runtime on hosts without a suitable Node/npm pair.
+  if ! command -v npm >/dev/null || ! node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22 || a===22 && b>=19 ? 0 : 1)' 2>/dev/null; then
+    "$python" - "$cache/node" <<'PY'
+import hashlib, platform, subprocess, sys, tempfile
+from pathlib import Path
+
+dest = Path(sys.argv[1])
+arch = {"x86_64": "x64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
+suffix = f"-{platform.system().lower()}-{arch}.tar.gz"
+base = "https://nodejs.org/dist/latest-v22.x/"
+curl = ["curl", "-fsSL", "--connect-timeout", "20", "--retry", "2"]
+manifest = subprocess.check_output([*curl, base + "SHASUMS256.txt"], text=True)
+entry = next((line.split() for line in manifest.splitlines() if line.endswith(suffix)), None)
+if not entry:
+    sys.exit("No Node.js build for " + suffix)
+digest, name = entry
+with tempfile.TemporaryDirectory() as tmp:
+    archive = Path(tmp) / "node.tar.gz"
+    subprocess.run([*curl, base + name, "-o", archive], check=True)
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+        sys.exit("Node.js checksum mismatch")
+    dest.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["tar", "-xzf", archive, "--strip-components=1", "-C", dest], check=True)
+PY
+    export PATH="$cache/node/bin:$PATH"
+  fi
+  mkdir -p "$cache/pi/bin" "$run/tools"
+  ln -s "$(command -v node)" "$run/tools/node"
+  ln -s "$(command -v npm)" "$run/tools/npm"
+  curl -fsSL --connect-timeout 20 --retry 2 https://pi.dev/install.sh -o "$run/install-pi.sh"
+  # No controlling terminal, so the installer won't ask questions or start
+  # a second Pi session. Keep existing user installations out of its PATH.
+  HOME="$cache/pi" PI_CODING_AGENT_DIR="$cache/pi" PATH="$cache/pi/bin:$run/tools:/usr/bin:/bin" \
+    npm_config_registry="${ARENO_RSI_NPM_REGISTRY:-https://registry.npmjs.org}" \
+    "$python" - "$run/install-pi.sh" <<'PY'
+import os, subprocess, sys
+for key in ("PI_MANAGED_INSTALL_ROOT", "PI_LEGACY_INSTALL", "PI_INSTALLER_API_BASE"):
+    os.environ.pop(key, None)
+subprocess.run(["sh", sys.argv[1]], stdin=subprocess.DEVNULL, start_new_session=True, check=True)
+PY
+}
+
+pi=''
+for candidate in "$(command -v pi || true)" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/bin/pi" "$cache/pi/bin/pi"; do
+  if pi_ready "$candidate"; then pi=$candidate; break; fi
+done
+if [[ -z "$pi" ]]; then
+  ((install)) || die "no compatible Pi found with --no-install"
+  install_pi
+  pi="$cache/pi/bin/pi"
+  pi_ready "$pi" || die "Pi installation failed"
+fi
+printf 'Using Pi: %s\n' "$pi"
+
+if ((need_pip)); then
+  (cd "$root" && "$python" -m pip install -e . --no-build-isolation)
+fi
+
+# Resolve through the same cache and provider as areno serve. Do not scrape
+# download progress from stdout or pass the model ID through shell evaluation.
+(
+  cd "$root"
+  # Keep the SDK's progress bars on the terminal, including in tmux.
+  unset TQDM_DISABLE
+  "$python" -u - "$ckpt" "$hub" "$run/model" <<'PY'
+import sys
+from pathlib import Path
+ref, hub, output = sys.argv[1:]
+source = "Local" if Path(ref).is_dir() else {"hf": "Hugging Face", "modelscope": "ModelScope"}[hub]
+print(f"[{source}] Resolving checkpoint {ref}")
+from areno.cli.model_refs import resolve_model_ref
+model = Path(resolve_model_ref(ref, model_hub=hub)).resolve(strict=True)
+Path(output).write_text(str(model))
+print(f"[{source}] Checkpoint ready at {model}")
+PY
+)
+model=$(cat "$run/model")
+port=$("$python" - "$port" <<'PY'
+import socket, sys
+with socket.socket() as sock:
+    sock.bind(("127.0.0.1", int(sys.argv[1])))
+    print(sock.getsockname()[1])
+PY
+)
+export ARENO_TRAIN_URL="http://127.0.0.1:$port"
+ARENO_TRAIN_TOKEN=$("$python" -c 'import secrets;print(secrets.token_urlsafe(32))')
+export ARENO_TRAIN_TOKEN
+serve=(--model-path "$model" --base-model-name-or-path "$ckpt" --host 127.0.0.1 --port "$port"
+       --tp-size 1 --world-size 1 --max-running-prompts 1 --attn-backend native --disable-thinking --lora-rank 8)
+if [[ -n "$adapter" ]]; then serve+=(--lora-adapter-path "$adapter"); fi
+(
+  cd "$root"
+  export ARENO_TRAIN_DIR="$run/checkpoints" ARENO_TRAIN_AUTOSAVE=1
+  exec "$python" -m areno.cli.main serve "${serve[@]}"
+) >"$run/serve.log" 2>&1 &
+server_pid=$!
+cleanup() {
+  kill -TERM "$server_pid" 2>/dev/null || true
+  wait "$server_pid" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+status() {
+  "$python" - "$run" "$server_pid" "$1" <<'PY'
+import json, os, sys, time
+from pathlib import Path
+from urllib.request import ProxyHandler, Request, build_opener
+run, pid, mode = Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+url = os.environ["ARENO_TRAIN_URL"]
+req = Request(url + "/train/status", headers={"Authorization": "Bearer " + os.environ["ARENO_TRAIN_TOKEN"]})
+client = build_opener(ProxyHandler({}))
+deadline = time.monotonic() + int(os.environ.get("ARENO_RSI_START_TIMEOUT", "900"))
+while True:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        sys.exit("AReno exited. See " + str(run / "serve.log"))
+    try:
+        with client.open(req, timeout=3 if mode == "ready" else 3600) as response:
+            state = json.load(response)
+        break
+    except OSError:
+        if mode != "ready" or time.monotonic() >= deadline:
+            sys.exit("AReno unavailable. See " + str(run / "serve.log"))
+        time.sleep(1)
+if state["pid"] != pid or state["model"] != (run / "model").read_text():
+    sys.exit("unexpected server or checkpoint")
+if mode == "ready":
+    context = state["context"]
+    model = {"id": "policy", "name": "AReno", "contextWindow": context,
+             "maxTokens": min(4096, context // 4), "input": ["text"], "reasoning": False,
+             "compat": {"supportsDeveloperRole": False, "supportsReasoningEffort": False, "supportsStore": False}}
+    provider = {"baseUrl": url + "/v1", "api": "openai-completions", "apiKey": "local", "models": [model]}
+    (run / "agent/models.json").write_text(json.dumps({"providers": {"areno": provider}}))
+else:
+    (run / "result.json").write_text(json.dumps(state, indent=2))
+    files = ("adapter_model.safetensors", "adapter_config.json")
+    if not state["version"]:
+        sys.exit(0)
+    if not state["checkpoint"] or not all(
+        (Path(state["checkpoint"]) / name).is_file() for name in files
+    ):
+        sys.exit("Pi finished without a saved update. Inspect " + str(run / "serve.log"))
+    print(f"Applied {state['version']} update(s). Checkpoint: {state['checkpoint']}")
+PY
+}
+printf 'Waiting for %s (log %s/serve.log)\n' "$ARENO_TRAIN_URL" "$run"
+status ready
+printf '%s' "$goal" > "$run/prompt.txt"
+run_pi() (
+  cd "$run/work"
+  exec env -i PATH="$PATH" LANG="${LANG:-C}" TMPDIR="${TMPDIR:-/tmp}" \
+    TERM="${TERM:-xterm-256color}" COLORTERM="${COLORTERM:-}" \
+    HOME="$run/home" PI_CODING_AGENT_DIR="$run/agent" PI_OFFLINE=1 \
+    ARENO_TRAIN_URL="$ARENO_TRAIN_URL" ARENO_TRAIN_TOKEN="$ARENO_TRAIN_TOKEN" \
+    SKILL_DIR="$skill" NO_PROXY=127.0.0.1,localhost CUDA_VISIBLE_DEVICES="" \
+    "$pi" --offline --no-session --no-extensions --no-mcp --no-context-files \
+    --no-prompt-templates --no-approve --tools read,bash,write --skill "$skill" \
+    --model areno/policy --thinking off "$@"
+)
+if ((interactive)); then
+  # Pi needs both terminal descriptors. Even after --, @ starts a file argument.
+  if [[ "$goal" = @* ]]; then goal=" $goal"; fi
+  if [[ -n "$goal" ]]; then run_pi -- "$goal"; else run_pi; fi
+else
+  run_pi --print < "$run/prompt.txt" | tee "$run/pi.log"
+fi
+status final

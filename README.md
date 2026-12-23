@@ -26,6 +26,18 @@ AReno's mission is to make LLM RL **accessible** for a broad community of resear
 > We hope AReno makes scaling up your ideas locally both fast and
 > delightful. Enjoy!
 
+## Recursive self-improvement with `areno-rsi`
+
+Run [`areno-rsi`](areno-rsi) from any directory in Bash or Zsh. It serves your checkpoint locally with AReno and sends your prompt to [Pi](https://pi.dev/). Pi can use the training skill to update the model it runs on.
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/inclusionAI/AReno/main/areno-rsi) \
+  --ckpt Qwen/Qwen3-4B \
+  --prompt 'Improve at fraction addition. Verify answers with Python and compare held-out accuracy before and after training.'
+```
+
+Pi stays open for follow-ups in a terminal. Use `--print` to run once and exit. See [RSI in Concepts](https://asystem-ai.io/docs/areno/concepts/rsi.html) ([source](docs/concepts/rsi.rst)) for feedback, evaluation, and checkpoints.
+
 ## Agent skills
 
 Install the [AReno skills](.agents/skills) from any directory with Node.js 22.20+ and Git. Run this command in a terminal and select your coding agents. No local AReno checkout is required.

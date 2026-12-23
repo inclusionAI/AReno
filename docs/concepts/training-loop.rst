@@ -28,6 +28,7 @@ and checkpoint cadence directly.
 Where to go next
 ----------------
 
+* :doc:`rsi` shows how an agent can update the model serving its own requests.
 * :doc:`chat-templates` explains how messages become model prompts.
 * :doc:`dataset-formats` explains the fields expected by each training mode.
 * :doc:`reward-functions` explains how task outcomes become scores.
