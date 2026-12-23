@@ -17,8 +17,9 @@ give Pi a task with an answer it can check independently.
    ./areno-rsi --ckpt Qwen/Qwen3-4B \
      --prompt 'Improve at fraction addition. Check answers with Python, train on verified corrections, and compare held-out accuracy before and after.'
 
-``areno-rsi`` installs AReno and Pi, resolves the checkpoint, starts a local
-LoRA server, and passes your prompt to Pi. The ``areno-serve-train`` skill
+``areno-rsi`` checks for Pi and installs it if needed. It sets up AReno,
+resolves the checkpoint, starts a local LoRA server, and passes your
+prompt to Pi. The ``areno-serve-train`` skill
 gives Pi access to the training API. You can specify the judge, number of
 updates, and stopping rule in the prompt. The launcher adds no training
 instructions. A session can finish without changing any weights.

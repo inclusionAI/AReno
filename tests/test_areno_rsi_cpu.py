@@ -23,6 +23,48 @@ def test_rsi_dry_run(tmp_path):
     assert "a/b" in result.stdout and not list(tmp_path.iterdir())
 
 
+def test_rsi_installs_pi_once_without_user_input(tmp_path):
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    scripts = {
+        "node": "exit 0",
+        "npm": "exit 1",
+        "pi": "exit 1",  # Incompatible command on PATH.
+        "python": f'if [ "$1" = -m ] && [ "$2" = venv ]; then exit 42; fi\nexec "{sys.executable}" "$@"',
+        "curl": """case "$*" in *https://pi.dev/install.sh*) ;; *) exit 1;; esac
+while [ "$1" != -o ]; do shift; done
+echo install >> "$HOME/downloads"
+cat > "$2" <<'INSTALL'
+set -eu
+test ! -t 0
+printf '#!/bin/sh\\necho --no-mcp --skill --offline\\n' > "$PI_CODING_AGENT_DIR/bin/pi"
+chmod +x "$PI_CODING_AGENT_DIR/bin/pi"
+INSTALL""",
+    }
+    for name, body in scripts.items():
+        (tools / name).write_text("#!/bin/sh\n" + body + "\n")
+        (tools / name).chmod(0o700)
+    env = dict(
+        HOME=str(tmp_path),
+        PATH=f"{tools}:/usr/bin:/bin",
+        PYTHON=str(tools / "python"),
+        ARENO_RSI_HOME=str(tmp_path / "cache"),
+    )
+    for _ in range(2):
+        result = subprocess.run(
+            ["bash", str(LAUNCHER), "--ckpt", "a/b", "--prompt", "hello"],
+            cwd=tmp_path,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert result.returncode == 42, result.stderr  # Stop before installing AReno.
+        assert "cache/pi/bin/pi" in result.stdout
+    assert (tmp_path / "downloads").read_text() == "install\n"
+
+
 @pytest.mark.parametrize("applied", [True, False])
 @pytest.mark.parametrize("from_file", [True, False])
 def test_rsi_launch_and_check_real_status(tmp_path, applied, from_file, monkeypatch):
@@ -69,13 +111,21 @@ HTTPServer(("127.0.0.1", int(arg("--port"))), Handler).serve_forever()
 """)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "node").write_text("#!/bin/sh\nexit 0\n")
+    # The pi.dev launcher can depend on a runtime under the caller's HOME.
+    node = tmp_path / ".local/share/pi-node/current/bin/node"
+    node.parent.mkdir(parents=True)
+    node.write_text("#!/bin/sh\nexit 0\n")
+    node.chmod(0o700)
     (bin_dir / "pi").write_text(
         f"#!{sys.executable}\n"
         + """
-import os, sys, json
+import os, sys, json, shutil
 from pathlib import Path
 agent = Path(os.environ["PI_CODING_AGENT_DIR"])
+assert Path(shutil.which("node")) == agent.parents[3] / ".local/share/pi-node/current/bin/node"
+if sys.argv[1:] == ["--help"]:
+    print("--no-mcp --skill --offline")
+    sys.exit(0)
 models = json.loads((agent / "models.json").read_text())
 assert models["providers"]["areno"]["baseUrl"] == os.environ["ARENO_TRAIN_URL"] + "/v1"
 assert sys.argv[sys.argv.index("--model")+1] == "areno/policy"
@@ -99,6 +149,9 @@ if b"apply update" in prompt:
     goal.write_text(prompt)
     env = dict(
         os.environ,
+        HOME=str(tmp_path),
+        XDG_DATA_HOME=str(tmp_path / ".local/share"),
+        ARENO_RSI_HOME=str(tmp_path / "cache"),
         PYTHON=sys.executable,
         PATH=f"{bin_dir}:{os.environ['PATH']}",
         HF_TOKEN="private",

@@ -421,11 +421,14 @@ measuring whether an update helped.
 From this checkout, use a trusted tool-calling model and a concrete goal.
 A standalone copy of ``areno-rsi`` clones the ``rsi`` branch on first use.
 Set ``ARENO_RSI_SOURCE`` to use an existing checkout with the training routes.
-The launcher needs Bash, Python 3.10+, npm and a CUDA or Apple Silicon host
-prepared for the AReno installer. It caches a virtual environment and Pi
-1.2.0 under ``ARENO_RSI_HOME`` (default ``~/.cache/areno-rsi``), installing a
-private Node 22.19 runtime if necessary. Use ``--no-install`` to reuse
-``PYTHON`` and Pi on PATH. Use ``--dry-run`` to inspect the plan.
+The launcher needs Bash, Python 3.10+, curl and a CUDA or Apple Silicon host
+prepared for the AReno installer. It first checks for a compatible Pi on
+PATH, in the Pi agent directory, and in the launcher cache. If needed, it
+runs the `official Pi installer <https://pi.dev/>`_ non-interactively to
+install the latest release. The cache under ``ARENO_RSI_HOME`` (default
+``~/.cache/areno-rsi``) holds the virtual environment and any private Pi
+or Node installation. Use ``--no-install`` to require an existing Pi and
+Python environment. Use ``--dry-run`` to inspect the plan.
 
 .. code-block:: bash
 

@@ -28,7 +28,7 @@ AReno's mission is to make LLM RL **accessible** for a broad community of resear
 
 ## Recursive self-improvement with `areno-rsi`
 
-From the repo root, run [`areno-rsi`](areno-rsi) with a checkpoint and a prompt. It installs AReno and Pi, serves the checkpoint locally, and passes your prompt directly to Pi. Pi can use the training skill to update the same model it runs on.
+Run [`areno-rsi`](areno-rsi) from the repo root with a checkpoint and a prompt. It reuses a compatible Pi or installs one from [pi.dev](https://pi.dev/), serves the model locally with AReno, and passes your prompt directly to Pi. Pi can use the training skill to update the model it runs on.
 
 ```bash
 ./areno-rsi --ckpt Qwen/Qwen3-4B \

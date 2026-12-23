@@ -14,7 +14,7 @@ Options:
   --output DIR                 Parent of the private run directory (default runs/rsi)
   --no-install                 Use selected Python environment and pi on PATH
   --dry-run                    Print the plan without setup, downloads or execution
-Requires Python 3.10+, npm and a supported CUDA or Apple Silicon host.
+Requires Python 3.10+, curl and a supported CUDA or Apple Silicon host.
 Pi executes local shell commands. Use only trusted checkpoints and goals.
 HELP
 }
@@ -62,9 +62,8 @@ if [[ -n "$adapter" ]]; then
 fi
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 cache=${ARENO_RSI_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/areno-rsi}
-pi_version=1.2.0
 if ((dry)); then
-  printf 'install=%s pi=%s hub=%s ckpt=%s\n' "$install" "$pi_version" "$hub" "$ckpt"
+  printf 'install=%s pi=auto hub=%s ckpt=%s\n' "$install" "$hub" "$ckpt"
   printf 'resolve checkpoint -> areno serve (localhost, LoRA) -> Pi (user prompt, areno-serve-train available)\n'
   exit 0
 fi
@@ -86,22 +85,79 @@ fi
 skill="$root/.agents/skills/areno-serve-train"
 [[ -f "$skill/SKILL.md" && -f "$root/areno/cli/serve_train.py" ]] || die "use the AReno checkout containing /train and areno-serve-train"
 
-node_ready() {
-  command -v node >/dev/null && node -e 'const [major,minor]=process.versions.node.split(".").map(Number);process.exit(major>22 || major===22 && minor>=19 ? 0 : 1)'
+# Pi's managed launcher normally finds its own Node via HOME. Pi runs with
+# a private HOME below, so keep the original runtime discoverable on PATH.
+[[ "$cache" = /* ]] || cache="$PWD/$cache"
+managed_node="${XDG_DATA_HOME:-$HOME/.local/share}/pi-node/current/bin"
+if [[ -x "$managed_node/node" ]]; then export PATH="$managed_node:$PATH"; fi
+if [[ -x "$cache/node/bin/node" ]]; then export PATH="$cache/node/bin:$PATH"; fi
+
+pi_ready() {
+  local help
+  [[ -x "$1" ]] || return 1
+  help=$(env -i PATH="$PATH" HOME="$run/home" PI_CODING_AGENT_DIR="$run/agent" PI_OFFLINE=1 "$1" --help 2>/dev/null) || return 1
+  [[ "$help" = *--no-mcp* && "$help" = *--skill* && "$help" = *--offline* ]]
 }
+
+install_pi() {
+  # The official installer asks for a terminal to install Node. Bootstrap a
+  # private runtime on hosts without a suitable Node/npm pair.
+  if ! command -v npm >/dev/null || ! node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22 || a===22 && b>=19 ? 0 : 1)' 2>/dev/null; then
+    "$python" - "$cache/node" <<'PY'
+import hashlib, platform, subprocess, sys, tempfile
+from pathlib import Path
+
+dest = Path(sys.argv[1])
+arch = {"x86_64": "x64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
+suffix = f"-{platform.system().lower()}-{arch}.tar.gz"
+base = "https://nodejs.org/dist/latest-v22.x/"
+curl = ["curl", "-fsSL", "--connect-timeout", "20", "--retry", "2"]
+manifest = subprocess.check_output([*curl, base + "SHASUMS256.txt"], text=True)
+entry = next((line.split() for line in manifest.splitlines() if line.endswith(suffix)), None)
+if not entry:
+    sys.exit("No Node.js build for " + suffix)
+digest, name = entry
+with tempfile.TemporaryDirectory() as tmp:
+    archive = Path(tmp) / "node.tar.gz"
+    subprocess.run([*curl, base + name, "-o", archive], check=True)
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+        sys.exit("Node.js checksum mismatch")
+    dest.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["tar", "-xzf", archive, "--strip-components=1", "-C", dest], check=True)
+PY
+    export PATH="$cache/node/bin:$PATH"
+  fi
+  mkdir -p "$cache/pi/bin" "$run/tools"
+  ln -s "$(command -v node)" "$run/tools/node"
+  ln -s "$(command -v npm)" "$run/tools/npm"
+  curl -fsSL --connect-timeout 20 --retry 2 https://pi.dev/install.sh -o "$run/install-pi.sh"
+  # No controlling terminal, so the installer won't ask questions or start
+  # a second Pi session. Keep existing user installations out of its PATH.
+  HOME="$cache/pi" PI_CODING_AGENT_DIR="$cache/pi" PATH="$cache/pi/bin:$run/tools:/usr/bin:/bin" \
+    npm_config_registry="${ARENO_RSI_NPM_REGISTRY:-https://registry.npmjs.org}" \
+    "$python" - "$run/install-pi.sh" <<'PY'
+import os, subprocess, sys
+for key in ("PI_MANAGED_INSTALL_ROOT", "PI_LEGACY_INSTALL", "PI_INSTALLER_API_BASE"):
+    os.environ.pop(key, None)
+subprocess.run(["sh", sys.argv[1]], stdin=subprocess.DEVNULL, start_new_session=True, check=True)
+PY
+}
+
+pi=''
+for candidate in "$(command -v pi || true)" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/bin/pi" "$cache/pi/bin/pi"; do
+  if pi_ready "$candidate"; then pi=$candidate; break; fi
+done
+if [[ -z "$pi" ]]; then
+  ((install)) || die "no compatible Pi found with --no-install"
+  install_pi
+  pi="$cache/pi/bin/pi"
+  pi_ready "$pi" || die "Pi installation failed"
+fi
+printf 'Using Pi: %s\n' "$pi"
+
 if ((install)); then
   mkdir -p "$cache"
   cache=$(cd "$cache" && pwd -P)
-  npm_install() {
-    command -v npm >/dev/null || die "npm is required to install Node and Pi"
-    npm install --registry="${ARENO_RSI_NPM_REGISTRY:-https://registry.npmjs.org}" --no-save --no-audit --no-fund --prefix "$1" "$2"
-  }
-  if ! node_ready; then
-    export PATH="$cache/node/node_modules/.bin:$PATH"
-    node_ready || npm_install "$cache/node" node@22.19.0
-  fi
-  pi="$cache/pi-$pi_version/node_modules/.bin/pi"
-  [[ -x "$pi" ]] || npm_install "$cache/pi-$pi_version" "@earendil-works/pi-coding-agent@$pi_version"
   venv="$cache/venv-$(printf '%s' "$root" | cksum | cut -d' ' -f1)"
   [[ -x "$venv/bin/python" ]] || "$python" -m venv "$venv"
   python="$venv/bin/python"
@@ -110,11 +166,7 @@ if ((install)); then
     (cd "$root" && PYTHON="$python" bash scripts/install.sh)
     touch "$venv/.ready"
   fi
-else
-  pi=$(command -v pi) || die "pi not found on PATH"
 fi
-node_ready || die "Node 22.19+ required"
-[[ -x "$pi" ]] || die "Pi installation failed"
 
 # Resolve through the same cache and provider as areno serve. Do not scrape
 # download progress from stdout or pass the model ID through shell evaluation.
