@@ -35,7 +35,7 @@ Run [`areno-rsi`](areno-rsi) from the repo root with a checkpoint and a prompt. 
   --prompt 'Improve at fraction addition. Check answers with Python, train on verified corrections, and compare held-out accuracy before and after.'
 ```
 
-See [RSI in Concepts](https://asystem-ai.io/docs/areno/concepts/rsi.html) ([source](docs/concepts/rsi.rst)) for feedback, evaluation, and checkpoints.
+Pi stays open for follow-ups in a terminal. Use `--print` to run once and exit. See [RSI in Concepts](https://asystem-ai.io/docs/areno/concepts/rsi.html) ([source](docs/concepts/rsi.rst)) for feedback, evaluation, and checkpoints.
 
 ## Agent skills
 

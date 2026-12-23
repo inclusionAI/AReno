@@ -445,12 +445,26 @@ For a standalone script, set ``ARENO_RSI_SOURCE`` to an existing checkout.
    ./areno-rsi --ckpt Qwen/Qwen3-4B \
      --prompt 'Make ten short arithmetic exercises and check answers with Python. Train one SFT block on eight, then evaluate the two held-out exercises.'
 
-Pass a local directory, or a model ID from Hugging Face or ModelScope
-(``--model-hub modelscope``). Use ``--prompt-file goal.txt`` for a longer
-instruction. The launcher passes your prompt directly to Pi on standard
-input. Specify any judge, training schedule and stopping criteria in the
-prompt. The launcher makes the training skill available to Pi without
-invoking it automatically.
+Pass a local directory or a model ID. Hugging Face is the default.
+To download from ModelScope and start an interactive session, run
+
+.. code-block:: bash
+
+   ./areno-rsi --ckpt Qwen/Qwen3-4B --model-hub modelscope
+
+The terminal shows the selected provider, download progress from its SDK,
+and the resolved checkpoint directory. A cached model may need no download.
+
+In a terminal, Pi opens its interactive interface. You can watch tool calls,
+read their results, and send follow-up messages. Use ``--prompt`` or
+``--prompt-file goal.txt`` to send the first message automatically, or type it
+in Pi. Press Ctrl+D on an empty input line to exit. Specify any judge,
+training schedule and stopping criteria in the prompt. The training skill
+is available for Pi to use as needed.
+
+Use ``--print`` to run one prompt and exit. The launcher selects this mode
+automatically when standard input or output is redirected. This mode
+requires a prompt and copies Pi's output to ``pi.log``.
 
 The launcher starts a loopback LoRA server, waits for authenticated
 ``GET /train/status``, and starts Pi in a fresh run directory with the
@@ -463,6 +477,6 @@ isolated environment.
 The launcher enables autosave and leaves the update count open by default.
 Pi can finish successfully without training. If weights changed, the launcher
 checks the saved PEFT files before stopping its server.
-Check ``runs/rsi/run.*/result.json``, ``pi.log`` and ``serve.log``.
+Check ``result.json`` and ``serve.log`` under ``runs/rsi/run.*/``.
 A saved update does not establish a quality gain. Use ``--adapter PATH``
 with the same base model to continue from a saved adapter.

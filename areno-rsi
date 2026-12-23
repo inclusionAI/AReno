@@ -5,13 +5,14 @@ umask 077
 
 usage() {
   cat <<'HELP'
-Usage: ./areno-rsi --ckpt PATH_OR_REPO --prompt 'learning goal'
-       ./areno-rsi --ckpt PATH_OR_REPO --prompt-file goal.txt
+Usage: ./areno-rsi --ckpt PATH_OR_REPO [--prompt 'learning goal' | --prompt-file goal.txt]
+In a terminal, Pi stays interactive after the first prompt. You can also type it in Pi.
 Options:
   --model-hub hf|modelscope    Source for remote checkpoints (default hf)
   --adapter PATH               Continue from a local PEFT adapter
   --port PORT                  Loopback port (default automatically selected)
   --output DIR                 Parent of the private run directory (default runs/rsi)
+  --print                      Run one prompt and exit (automatic without a terminal)
   --no-install                 Skip AReno and Pi installation
   --dry-run                    Print the plan without setup, downloads or execution
 Requires Python 3.10+, curl and a supported CUDA or Apple Silicon host.
@@ -22,11 +23,13 @@ HELP
 die() { printf 'areno-rsi: %s\n' "$*" >&2; exit 1; }
 ckpt='' goal='' goal_file='' adapter='' port=0 hub=hf
 output="$PWD/runs/rsi"
-install=1 dry=0
+install=1 dry=0 interactive=0
+if [[ -t 0 && -t 1 ]]; then interactive=1; fi
 while (($#)); do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --no-install) install=0; shift; continue ;;
+    --print) interactive=0; shift; continue ;;
     --dry-run) dry=1; shift; continue ;;
   esac
   (($# >= 2)) || die "missing value for $1"
@@ -50,7 +53,9 @@ if [[ -n "$goal_file" ]]; then
   goal=$(cat < "$goal_file" && printf .)
   goal=${goal%.}
 fi
-[[ -n "${goal//[[:space:]]/}" ]] || die "--prompt or --prompt-file is required"
+if ((!interactive)) || [[ -n "$goal_file" || -n "$goal" ]]; then
+  [[ -n "${goal//[[:space:]]/}" ]] || die "--prompt or --prompt-file is required"
+fi
 if [[ -d "$ckpt" ]]; then
   ckpt=$(cd -- "$ckpt" && pwd -P)
 elif [[ "$ckpt" == /* || "$ckpt" == .* ]]; then
@@ -119,7 +124,7 @@ if ((install)); then
   fi
 fi
 if ((dry)); then
-  printf 'python=%s pi=auto hub=%s ckpt=%s\n' "$python" "$hub" "$ckpt"
+  printf 'python=%s pi=auto interactive=%s hub=%s ckpt=%s\n' "$python" "$interactive" "$hub" "$ckpt"
   if ((need_pip)); then printf 'python -m pip install -e . --no-build-isolation\n'; fi
   printf 'resolve checkpoint -> areno serve (localhost, LoRA) -> Pi (user prompt, areno-serve-train available)\n'
   exit 0
@@ -210,12 +215,18 @@ fi
 # download progress from stdout or pass the model ID through shell evaluation.
 (
   cd "$root"
-  "$python" - "$ckpt" "$hub" "$run/model" <<'PY'
+  # Keep the SDK's progress bars on the terminal, including in tmux.
+  unset TQDM_DISABLE
+  "$python" -u - "$ckpt" "$hub" "$run/model" <<'PY'
 import sys
 from pathlib import Path
+ref, hub, output = sys.argv[1:]
+source = "Local" if Path(ref).is_dir() else {"hf": "Hugging Face", "modelscope": "ModelScope"}[hub]
+print(f"[{source}] Resolving checkpoint {ref}")
 from areno.cli.model_refs import resolve_model_ref
-model = Path(resolve_model_ref(sys.argv[1], model_hub=sys.argv[2])).resolve(strict=True)
-Path(sys.argv[3]).write_text(str(model))
+model = Path(resolve_model_ref(ref, model_hub=hub)).resolve(strict=True)
+Path(output).write_text(str(model))
+print(f"[{source}] Checkpoint ready at {model}")
 PY
 )
 model=$(cat "$run/model")
@@ -287,22 +298,29 @@ else:
     if not state["checkpoint"] or not all(
         (Path(state["checkpoint"]) / name).is_file() for name in files
     ):
-        sys.exit("Pi finished without a saved update. Inspect pi.log and serve.log in " + str(run))
+        sys.exit("Pi finished without a saved update. Inspect " + str(run / "serve.log"))
     print(f"Applied {state['version']} update(s). Checkpoint: {state['checkpoint']}")
 PY
 }
 printf 'Waiting for %s (log %s/serve.log)\n' "$ARENO_TRAIN_URL" "$run"
 status ready
 printf '%s' "$goal" > "$run/prompt.txt"
-(
+run_pi() (
   cd "$run/work"
-  # Feed the prompt as data, even when it begins with a Pi option or @file.
   exec env -i PATH="$PATH" LANG="${LANG:-C}" TMPDIR="${TMPDIR:-/tmp}" \
+    TERM="${TERM:-xterm-256color}" COLORTERM="${COLORTERM:-}" \
     HOME="$run/home" PI_CODING_AGENT_DIR="$run/agent" PI_OFFLINE=1 \
     ARENO_TRAIN_URL="$ARENO_TRAIN_URL" ARENO_TRAIN_TOKEN="$ARENO_TRAIN_TOKEN" \
     SKILL_DIR="$skill" NO_PROXY=127.0.0.1,localhost CUDA_VISIBLE_DEVICES="" \
     "$pi" --offline --no-session --no-extensions --no-mcp --no-context-files \
     --no-prompt-templates --no-approve --tools read,bash,write --skill "$skill" \
-    --model areno/policy --thinking off --print < "$run/prompt.txt"
-) | tee "$run/pi.log"
+    --model areno/policy --thinking off "$@"
+)
+if ((interactive)); then
+  # Pi needs both terminal descriptors. Even after --, @ starts a file argument.
+  if [[ "$goal" = @* ]]; then goal=" $goal"; fi
+  if [[ -n "$goal" ]]; then run_pi -- "$goal"; else run_pi; fi
+else
+  run_pi --print < "$run/prompt.txt" | tee "$run/pi.log"
+fi
 status final

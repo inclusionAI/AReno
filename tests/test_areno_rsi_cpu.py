@@ -125,9 +125,18 @@ INSTALL""",
     assert (tmp_path / "cache/sources" / sha / "pyproject.toml").exists()
 
 
-@pytest.mark.parametrize("applied", [True, False])
-@pytest.mark.parametrize("from_file", [True, False])
-def test_rsi_launch_and_check_real_status(tmp_path, applied, from_file, monkeypatch):
+@pytest.mark.parametrize(
+    "mode,applied,from_file",
+    [
+        ("pipe", True, False),
+        ("pipe", False, True),
+        ("print", True, True),
+        ("interactive", True, False),
+        ("interactive", False, True),
+        ("empty", False, False),
+    ],
+)
+def test_rsi_launch_and_check_real_status(tmp_path, mode, applied, from_file, monkeypatch):
     monkeypatch.delenv("ARENO_TRAIN_MAX_UPDATES", raising=False)
     root = tmp_path / "source with spaces"
     cli = root / "areno/cli"
@@ -142,9 +151,11 @@ def test_rsi_launch_and_check_real_status(tmp_path, applied, from_file, monkeypa
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).touch()
     (cli / "model_refs.py").write_text("""
+import sys
 from pathlib import Path
 def resolve_model_ref(model, model_hub):
     assert (model, model_hub) == ("org/ckpt", "modelscope")
+    print("Downloading 1/1", file=sys.stderr)
     Path("resolved").mkdir()
     return "resolved"
 """)
@@ -191,8 +202,15 @@ assert models["providers"]["areno"]["baseUrl"] == os.environ["ARENO_TRAIN_URL"] 
 assert sys.argv[sys.argv.index("--model")+1] == "areno/policy"
 assert Path(os.environ["SKILL_DIR"], "SKILL.md").is_file()
 assert not os.getenv("HF_TOKEN") and not os.getenv("ARENO_VLM_API_KEY")
-assert sys.argv[-1] == "--print"
-prompt = sys.stdin.buffer.read()
+if "--print" in sys.argv:
+    prompt = sys.stdin.buffer.read()
+else:
+    assert sys.stdin.isatty() and sys.stdout.isatty()
+    assert os.environ["TERM"] == "xterm-256color"
+    prompt = sys.argv[-1].encode() if "--" in sys.argv else b""
+    assert not prompt.startswith(b"@")
+    assert input() == "follow-up"
+    print("interactive response")
 (agent.parent / "received.txt").write_bytes(prompt)
 if b"apply update" in prompt:
     adapter = agent.parent/"checkpoints/peft"
@@ -217,26 +235,38 @@ if b"apply update" in prompt:
         HF_TOKEN="private",
         ARENO_VLM_API_KEY="private",
         ARENO_RSI_START_TIMEOUT="5",
+        TERM="xterm-256color",
     )
-    result = subprocess.run(
-        [
-            "bash",
-            str(root / "areno-rsi"),
-            "--no-install",
-            "--model-hub",
-            "modelscope",
-            "--ckpt",
-            "org/ckpt",
-            "--prompt-file" if from_file else "--prompt",
-            str(goal) if from_file else prompt,
-        ],
-        cwd=tmp_path,
-        env=env,
-        text=True,
-        capture_output=True,
-        timeout=15,
-    )
+    args = ["bash", str(root / "areno-rsi"), "--no-install", "--model-hub", "modelscope", "--ckpt", "org/ckpt"]
+    if mode == "empty":
+        prompt = ""
+    else:
+        args.extend(["--prompt-file", str(goal)] if from_file else ["--prompt", prompt])
+    if mode == "print":
+        args.append("--print")
+    if mode == "pipe":
+        result = subprocess.run(args, cwd=tmp_path, env=env, text=True, capture_output=True, timeout=15)
+        output = result.stdout
+    else:
+        master, slave = os.openpty()
+        try:
+            os.write(master, b"follow-up\n")
+            result = subprocess.run(
+                args, cwd=tmp_path, env=env, stdin=slave, stdout=slave, stderr=subprocess.PIPE, text=True, timeout=15
+            )
+            output = os.read(master, 8192).decode()
+        finally:
+            os.close(master)
+            os.close(slave)
+        if mode != "print":
+            assert "interactive response" in output, result.stderr
+            if prompt.startswith("@"):
+                prompt = " " + prompt
     assert result.returncode == 0, result.stderr
+    assert "[ModelScope] Resolving checkpoint org/ckpt" in output
+    assert "[ModelScope] Checkpoint ready at" in output
+    assert "Downloading 1/1" in result.stderr
+    assert bool(list(tmp_path.glob("runs/rsi/run.*/pi.log"))) == (mode in {"print", "pipe"})
     assert next(tmp_path.glob("runs/rsi/run.*/received.txt")).read_bytes() == prompt.encode()
     state = json.loads(next(tmp_path.glob("runs/rsi/run.*/result.json")).read_text())
     assert state["version"] == int(applied)
