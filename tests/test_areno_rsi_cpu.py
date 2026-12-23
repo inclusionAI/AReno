@@ -209,6 +209,10 @@ assert "your own weights" in instructions and "checkpoint is already loaded" in 
 assert "Never run areno serve or areno train" in instructions
 assert "areno-serve-train (POST /train)" in instructions and "areno-serve-save (POST /save)" in instructions
 assert "Before the first update" in instructions and "fixed held-out set" in instructions
+endpoint = models["providers"]["areno"]["baseUrl"] + "/chat/completions"
+assert f"POST {endpoint}" in instructions and "choices[0].message.content" in instructions
+payload = json.loads(next(line for line in instructions.splitlines() if line.startswith("{")))
+assert payload == {"messages": [{"role": "user", "content": "<question>"}], "temperature": 0, "stream": False}
 assert "After every update" in instructions and "unchanged scoring and decoding settings" in instructions
 assert "compare with the baseline and previous version" in instructions
 assert os.environ["ARENO_TRAIN_TOKEN"] not in instructions
