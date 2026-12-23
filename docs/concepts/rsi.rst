@@ -22,10 +22,11 @@ See :ref:`rsi-launcher` for setup and usage.
 Feedback and evaluation
 -----------------------
 
-Before training, measure baseline performance on a fixed evaluation set.
-Keep that set separate from training data. Use the same scoring criteria
-and decoding settings after each update so you can identify improvements
-and regressions.
+The launcher instructs Pi to measure a baseline on a fixed held-out set
+before training. Pi keeps those cases out of training and repeats the
+evaluation after each update with the same scoring criteria and decoding
+settings. It reports each version and score, flags regressions against the
+baseline and previous version, and pauses training if evaluation fails.
 
 The ``areno-serve-train`` skill submits feedback to ``POST /train`` in two forms.
 
