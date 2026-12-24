@@ -23,11 +23,15 @@ Check that the task, accepted feedback source and update budget are clear. Defau
 
 ## Evaluate your own live model
 
-In `areno-rsi`, run `areno-serve-eval` before the first training block and after every completed update, including the last. Wait for its measured score before moving on. Keep held-out cases out of training and pause if evaluation fails.
+In `areno-rsi`, first run `areno-rsi-dataset-prepare`, then `areno-serve-eval` for the baseline. Work in the directory containing `train.jsonl` and `eval.jsonl`. Only draw training prompts from `train.jsonl`. Never train on held-out cases or their variants.
+
+Use `scripts/train.py train` for each update. It checks for a baseline and runs the evaluation helper after each successful block. Omit the Bash tool's `timeout` so evaluation can finish. If using a custom judge, pass the same `--judge judge.py` to both helpers. Read the training receipt on stdout and evaluation results on stderr. If evaluation fails after an update, pause and retry evaluation alone.
+
+When results fall short, inspect `by_category` and decide whether to use `areno-rsi-dataset-prepare` to extend the training split with fresh verified cases. Keep the evaluation set fixed. Respect the user's stopping rule and budget.
 
 ## Choose one block
 
-For verified text corrections, pipe a JSON object to the helper. Replace example data with actual authorized training data. The prompt is a user turn, the response is the target. Only the response and its EOS are supervised.
+For verified text corrections, map each selected training row to `prompt` and `response` using its verified `expected` string as the response. Submit up to 64 pairs per SFT block. Pipe a JSON object to the helper. Replace example data with actual authorized training data. The prompt is a user turn, the response is the target. Only the response and its EOS are supervised.
 
 ```bash
 python3 "$SKILL_DIR/scripts/train.py" train <<'JSON'

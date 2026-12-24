@@ -15,23 +15,33 @@ training and saving. Updates change the live adapter while the base
 checkpoint stays unchanged.
 
 Your prompt sets the goal and can specify the judge, update budget and
-stopping rule. A session can finish without changing any weights.
+stopping rule. Pi records the acceptance criteria with the bundled
+``rsi_goal`` tool. The goal extension checks any minimum score in the
+plan against the measured result. Pi judges qualitative criteria and
+reports its evidence. A session can finish without changing any weights.
 Pi can run shell commands on the host. Use trusted models and prompts.
 See :ref:`rsi-launcher` for setup and usage.
 
 Feedback and evaluation
 -----------------------
 
-The launcher instructs Pi to run ``areno-serve-eval`` before training and
-after every update. The skill sends each held-out prompt to the live model
-in a fresh conversation and scores the response separately. It checks
-that the model version stayed fixed throughout the evaluation.
+For training requests, Pi starts with ``areno-rsi-dataset-prepare``. It
+chooses the amount and mix of data based on the task, coverage and budget.
+It keeps related cases together when splitting the data into a training
+set and a fixed held-out set.
 
-Pi keeps evaluation cases out of training and compares each score with
-the baseline and previous version. If evaluation fails, Pi should pause
-training. At exit, the launcher shows recorded scores and warns about
-missing versions. The server accepts training requests independently of
+Pi runs ``areno-serve-eval`` to establish a baseline. The skill sends each
+held-out prompt to the live model in a fresh conversation, scores the
+response and checks that the model version stayed fixed during evaluation.
+The RSI training helper checks for a baseline and repeats the evaluation
+after each successful update. Direct requests to ``POST /train`` bypass
 these checks.
+
+Pi compares overall and per-category scores with the baseline and previous
+version. If results fall short, Pi can generate fresh training cases for
+weak categories. The held-out set and judge stay fixed across updates.
+If evaluation fails, Pi should pause training and retry evaluation alone.
+At exit, the launcher reports scores and flags missing evaluations.
 
 The ``areno-serve-train`` skill submits feedback to ``POST /train`` in two forms.
 

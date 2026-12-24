@@ -7,9 +7,11 @@ description: Evaluate your live AReno model before training and after each updat
 
 In `areno-rsi`, the server is already running your model. Use its existing `ARENO_TRAIN_URL` and `ARENO_TRAIN_TOKEN`. Never start another server, launch a training job, load a checkpoint or print credentials.
 
-1. Before training, prepare a fixed `eval.jsonl` in the session work directory. Carry out any user-specified evaluation protocol. Keep all held-out prompts, answers and variants out of training.
-2. Run the helper through Bash before the first update and again immediately after **each** completed `POST /train`, including the last. Use the same file, judge and settings. For evaluation alone, run it once.
+1. For RSI training, start with `areno-rsi-dataset-prepare` and use its fixed `eval.jsonl` in the session work directory. Carry out any user-specified evaluation protocol. Keep all held-out prompts, answers and variants out of training.
+2. Run the helper through Bash before the first update. The RSI training helper repeats the evaluation after every update. Omit the Bash tool's `timeout` for both helpers and wait for evaluation to finish. Pass the same `--judge` to both helpers when using custom scoring. For evaluation alone, run it once.
 3. Read the JSON result and report the version, count, score and available changes from baseline and previous version. Flag negative changes. If the command fails, pause training and report why. Never infer a score from training loss or a saved checkpoint.
+
+Use `by_category` to identify weak areas. When scores fall short, decide whether to extend training data with `areno-rsi-dataset-prepare`. Keep the held-out set fixed.
 
 For exact match, put one JSON object per line with a unique `prompt` and a verified `expected` string. Specify the required answer format in the prompt. The helper ignores surrounding whitespace.
 

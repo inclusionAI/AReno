@@ -1,9 +1,11 @@
 """Run the standalone evaluation skill against a loopback server."""
 
 import json
+import runpy
 import subprocess
 import sys
 import threading
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -64,6 +66,21 @@ def live(tmp_path, monkeypatch):
             thread.join()
 
 
+def test_eval_waits_without_a_socket_timeout(live, monkeypatch):
+    timeouts = []
+    connect = HTTPConnection.connect
+
+    def record_timeout(conn):
+        connect(conn)
+        timeouts.append(conn.sock.gettimeout())
+
+    monkeypatch.setattr(HTTPConnection, "connect", record_timeout)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(live.cases)])
+    runpy.run_path(str(SCRIPT), run_name="__main__")
+    # Both status checks and each held-out inference must wait for the server.
+    assert timeouts == [None, None, None, None]
+
+
 def test_eval_uses_fresh_chats_and_compares_versions(live):
     assert live.run() == {"version": 0, "count": 2, "score": 0.5}
     live.version = 1
@@ -80,6 +97,20 @@ def test_eval_uses_fresh_chats_and_compares_versions(live):
     live.cases.write_text('{"prompt":"different","expected":"target"}')
     assert "changed" in live.run(ok=False)
     assert len(live.requests) == 6
+
+
+def test_eval_reports_categories_and_rejects_wrong_version(live):
+    live.cases.write_text(
+        '{"prompt":"first","expected":"answer","category":"mixed"}\n'
+        '{"prompt":"second","expected":"other","category":"mixed"}\n'
+        '{"prompt":"third","expected":"answer","category":"easy"}\n'
+    )
+    assert "differs" in live.run("--expected-version", "1", ok=False)
+    assert not live.requests and not live.log.exists()
+    assert live.run()["by_category"] == {
+        "mixed": {"count": 2, "score": 0.5},
+        "easy": {"count": 1, "score": 1},
+    }
 
 
 def test_eval_discards_mixed_versions_and_invalid_scores(live, tmp_path):

@@ -5,15 +5,21 @@ umask 077
 
 usage() {
   cat <<'HELP'
-Usage: ./areno-rsi --ckpt PATH_OR_REPO [--prompt 'learning goal' | --prompt-file goal.txt]
+Usage: ./areno-rsi --ckpt PATH_OR_REPO [--goal TEXT | --prompt TEXT | --prompt-file FILE]
 In a terminal, Pi stays interactive after the first prompt. You can also type it in Pi.
 Options:
+  --goal TEXT                  Set the first prompt (goal mode is on by default)
+  --no-goal                    Disable automatic goal checks and continuations
   --model-hub hf|modelscope    Source for remote checkpoints (default modelscope)
   --adapter PATH               Continue from a local PEFT adapter
+  --tp-size N                  Tensor parallel size (default 1)
+  --world-size N               Local worker count (multiple of --tp-size, defaults to it)
+  --max-running-prompts N      Maximum concurrent prompts (default 2)
   --disable-thinking           Disable thinking in supported areno serve chat templates
   --port PORT                  Loopback port (default automatically selected)
   --output DIR                 Parent of the private run directory (default runs/rsi)
   --print                      Run one prompt and exit (automatic without a terminal)
+  --offline                    Skip Git and installation, use only local or cached checkpoints
   --no-install                 Skip AReno and Pi installation
   --dry-run                    Print the plan without setup, downloads or execution
 Requires Python 3.10+, curl and a supported CUDA or Apple Silicon host.
@@ -23,13 +29,16 @@ HELP
 
 die() { printf 'areno-rsi: %s\n' "$*" >&2; exit 1; }
 ckpt='' goal='' goal_file='' adapter='' port=0 hub=modelscope
+tp_size=1 world_size='' max_running_prompts=2
 output="$PWD/runs/rsi"
-install=1 dry=0 interactive=0 disable_thinking=0
+install=1 offline=0 dry=0 interactive=0 disable_thinking=0 goal_mode=1
 if [[ -t 0 && -t 1 ]]; then interactive=1; fi
 while (($#)); do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --disable-thinking) disable_thinking=1; shift; continue ;;
+    --no-goal) goal_mode=0; shift; continue ;;
+    --offline) offline=1; install=0; shift; continue ;;
     --no-install) install=0; shift; continue ;;
     --print) interactive=0; shift; continue ;;
     --dry-run) dry=1; shift; continue ;;
@@ -38,9 +47,18 @@ while (($#)); do
   case "$1" in
     --ckpt) ckpt=$2 ;;
     --model-hub) hub=$2 ;;
-    --prompt) goal=$2 ;;
+    --goal|--prompt)
+      [[ -z "$goal" ]] || die "provide only one of --goal and --prompt"
+      goal=$2 ;;
     --prompt-file) goal_file=$2 ;;
     --adapter) adapter=$2 ;;
+    --tp-size|--world-size|--max-running-prompts)
+      [[ "$2" =~ ^[1-9][0-9]*$ ]] || die "$1 must be a positive integer"
+      case "$1" in
+        --tp-size) tp_size=$2 ;;
+        --world-size) world_size=$2 ;;
+        --max-running-prompts) max_running_prompts=$2 ;;
+      esac ;;
     --port) port=$2 ;;
     --output) output=$2 ;;
     *) die "unknown option $1 (see --help)" ;;
@@ -48,15 +66,17 @@ while (($#)); do
   shift 2
 done
 [[ -n "$ckpt" ]] || die "--ckpt is required"
+world_size=${world_size:-$tp_size}
+((world_size % tp_size == 0)) || die "--world-size must be divisible by --tp-size"
 [[ "$hub" = hf || "$hub" = modelscope ]] || die "invalid --model-hub"
 if [[ ! "$port" =~ ^[0-9]{1,5}$ ]] || ((10#$port > 65535)); then die "invalid --port"; fi
 if [[ -n "$goal_file" ]]; then
-  [[ -z "$goal" && -r "$goal_file" ]] || die "provide one readable --prompt-file or --prompt"
+  [[ -z "$goal" && -r "$goal_file" ]] || die "provide only one of --goal, --prompt and a readable --prompt-file"
   goal=$(cat < "$goal_file" && printf .)
   goal=${goal%.}
 fi
 if ((!interactive)) || [[ -n "$goal_file" || -n "$goal" ]]; then
-  [[ -n "${goal//[[:space:]]/}" ]] || die "--prompt or --prompt-file is required"
+  [[ -n "${goal//[[:space:]]/}" ]] || die "--goal, --prompt or --prompt-file is required"
 fi
 if [[ -d "$ckpt" ]]; then
   ckpt=$(cd -- "$ckpt" && pwd -P)
@@ -125,10 +145,12 @@ if ((install)); then
     [[ $(git -C "$root" rev-parse HEAD) = "$latest" ]] || die "$branch changed during checkout, retry"
   fi
 fi
-serve_flags=(--max-running-prompts 1)
+serve_flags=(--tp-size "$tp_size" --world-size "$world_size" --max-running-prompts "$max_running_prompts")
 if ((disable_thinking)); then serve_flags+=(--disable-thinking); fi
 if ((dry)); then
   printf 'python=%s pi=auto interactive=%s hub=%s ckpt=%s\n' "$python" "$interactive" "$hub" "$ckpt"
+  printf 'Pi goal mode=%s (bundled extension)\n' "$goal_mode"
+  if ((offline)); then printf 'Offline: skip Git and installation, use local files only\n'; fi
   if ((need_pip)); then printf 'python -m pip install -e . --no-build-isolation\n'; fi
   printf 'resolve checkpoint -> areno serve %s (localhost, LoRA) -> Pi (AReno repository skills)\n' "${serve_flags[*]}"
   exit 0
@@ -141,8 +163,12 @@ printf 'AReno RSI run: %s\n' "$run"
 skills_dir="$root/.agents/skills"
 [[ -f "$skills_dir/areno-serve-train/SKILL.md" && -f "$root/areno/cli/serve_train.py" ]] || die "use the AReno checkout containing /train and areno-serve-train"
 
+dataset_script="$skills_dir/areno-rsi-dataset-prepare/scripts/prepare.py"
+[[ -f "$dataset_script" ]] || die "use the AReno checkout containing areno-rsi-dataset-prepare"
 eval_script="$skills_dir/areno-serve-eval/scripts/eval.py"
 [[ -f "$eval_script" ]] || die "use the AReno checkout containing areno-serve-eval"
+extension="$root/scripts/rsi-goal.mjs"
+[[ -f "$extension" ]] || die "use the AReno checkout containing scripts/rsi-goal.mjs"
 
 # Pi's managed launcher normally finds its own Node via HOME. Pi runs with
 # a private HOME below, so keep the original runtime discoverable on PATH.
@@ -155,7 +181,8 @@ pi_ready() {
   local help
   [[ -x "$1" ]] || return 1
   help=$(env -i PATH="$PATH" HOME="$run/home" PI_CODING_AGENT_DIR="$run/agent" PI_OFFLINE=1 "$1" --help 2>/dev/null) || return 1
-  [[ "$help" = *--no-mcp* && "$help" = *--skill* && "$help" = *--offline* && "$help" = *--append-system-prompt* ]]
+  [[ "$help" = *--no-mcp* && "$help" = *--skill* && "$help" = *--offline* ]] || return 1
+  [[ "$help" = *--extension* ]]
 }
 
 install_pi() {
@@ -207,7 +234,7 @@ for candidate in "$(command -v pi || true)" "${PI_CODING_AGENT_DIR:-$HOME/.pi/ag
   if pi_ready "$candidate"; then pi=$candidate; break; fi
 done
 if [[ -z "$pi" ]]; then
-  ((install)) || die "no compatible Pi found with --no-install"
+  ((install)) || die "no compatible Pi found and installation is disabled"
   install_pi
   pi="$cache/pi/bin/pi"
   pi_ready "$pi" || die "Pi installation failed"
@@ -218,20 +245,37 @@ if ((need_pip)); then
   (cd "$root" && "$python" -m pip install -e . --no-build-isolation)
 fi
 
+if ((offline)); then
+  export HF_HUB_OFFLINE=1 ARENO_USAGE_STATS=0
+fi
+
 # Resolve through the same cache and provider as areno serve. Do not scrape
 # download progress from stdout or pass the model ID through shell evaluation.
 (
   cd "$root"
   # Keep the SDK's progress bars on the terminal, including in tmux.
   unset TQDM_DISABLE
-  "$python" -u - "$ckpt" "$hub" "$run/model" <<'PY'
+  "$python" -u - "$ckpt" "$hub" "$run/model" "$offline" <<'PY'
 import sys
 from pathlib import Path
-ref, hub, output = sys.argv[1:]
+ref, hub, output, offline = sys.argv[1:]
 source = "Local" if Path(ref).is_dir() else {"hf": "Hugging Face", "modelscope": "ModelScope"}[hub]
 print(f"[{source}] Resolving checkpoint {ref}")
-from areno.cli.model_refs import resolve_model_ref
-model = Path(resolve_model_ref(ref, model_hub=hub)).resolve(strict=True)
+if offline == "1":
+    model = Path(ref)
+    if not model.is_dir():
+        if hub == "hf":
+            from huggingface_hub import snapshot_download
+        else:
+            from modelscope import snapshot_download
+        try:
+            model = Path(snapshot_download(ref, local_files_only=True))
+        except (OSError, ValueError) as exc:
+            sys.exit(f"Cannot resolve {ref} offline from {source}. Pass a local --ckpt directory. {exc}")
+else:
+    from areno.cli.model_refs import resolve_model_ref
+    model = Path(resolve_model_ref(ref, model_hub=hub))
+model = model.resolve(strict=True)
 Path(output).write_text(str(model))
 print(f"[{source}] Checkpoint ready at {model}")
 PY
@@ -248,7 +292,7 @@ export ARENO_TRAIN_URL="http://127.0.0.1:$port"
 ARENO_TRAIN_TOKEN=$("$python" -c 'import secrets;print(secrets.token_urlsafe(32))')
 export ARENO_TRAIN_TOKEN
 serve=(--model-path "$model" --base-model-name-or-path "$ckpt" --host 127.0.0.1 --port "$port"
-       --tp-size 1 --world-size 1 "${serve_flags[@]}" --attn-backend native --lora-rank 8)
+       "${serve_flags[@]}" --attn-backend native --lora-rank 8)
 if [[ -n "$adapter" ]]; then serve+=(--lora-adapter-path "$adapter"); fi
 (
   cd "$root"
@@ -266,7 +310,7 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 status() {
-  "$python" - "$run" "$server_pid" "$1" <<'PY'
+  "$python" - "$run" "$server_pid" "$1" "$goal_mode" "$interactive" <<'PY'
 import json, os, sys, time
 from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
@@ -298,6 +342,9 @@ if mode == "ready":
     provider = {"baseUrl": url + "/v1", "api": "openai-completions", "apiKey": "local", "models": [model]}
     (run / "agent/models.json").write_text(json.dumps({"providers": {"areno": provider}}))
 else:
+    if sys.argv[4] == "1":
+        report = run / "goal.json"
+        state["goal"] = json.loads(report.read_text()) if report.exists() else {"status": "inactive"}
     (run / "result.json").write_text(json.dumps(state, indent=2))
     history = run / "eval-results.jsonl"
     scores = {}
@@ -316,33 +363,53 @@ else:
         if missing:
             print("Warning: no areno-serve-eval result for version(s) " + ", ".join(missing), file=sys.stderr)
     files = ("adapter_model.safetensors", "adapter_config.json")
-    if not state["version"]:
-        sys.exit(0)
-    if not state["checkpoint"] or not all(
-        (Path(state["checkpoint"]) / name).is_file() for name in files
-    ):
-        sys.exit("Pi finished without a saved update. Inspect " + str(run / "serve.log"))
-    print(f"Applied {state['version']} update(s). Checkpoint: {state['checkpoint']}")
+    if state["version"] or state["checkpoint"]:
+        if not state["checkpoint"] or not all((Path(state["checkpoint"]) / name).is_file() for name in files):
+            sys.exit("Pi finished without a saved update. Inspect " + str(run / "serve.log"))
+        print(f"Applied {state['version']} update(s). Checkpoint: {state['checkpoint']}")
+    if "goal" in state and sys.argv[5] == "0" and state["goal"]["status"] != "reached":
+        sys.exit("RSI goal unfinished. Check goal.json and pi.log in " + str(run))
 PY
 }
 printf 'Waiting for %s (log %s/serve.log)\n' "$ARENO_TRAIN_URL" "$run"
 status ready
-printf '%s' "$goal" > "$run/prompt.txt"
-# Keep session instructions ahead of the user message without changing Pi slash commands.
+# Send the RSI instructions and task together as the first user message.
 rsi_prompt=$(cat <<EOF
 You are the live model serving this AReno session. Training updates your own weights for your next reply.
 The checkpoint is already loaded. Never ask for a checkpoint path, download weights or reload the model.
 Never run areno serve or areno train, restart the server or launch a separate training job.
-When asked to train, follow this sequence.
-Before the first update, use areno-serve-eval. Write a fixed held-out set to eval.jsonl, one {"prompt":"...","expected":"..."} per line. Keep it out of training.
-Run python3 "\$ARENO_EVAL_SCRIPT" eval.jsonl in Bash. Wait for a recorded baseline before calling /train. For custom scoring use --judge as described in areno-serve-eval.
-Train with areno-serve-train (POST /train). After every update, including the last, run the same evaluation command again with unchanged scoring and decoding settings.
-To save the evaluated weights, use areno-serve-save (POST /save).
-Report the measured score for each version, compare with the baseline and previous version, and flag regressions. If evaluation fails, pause training and report why.
-The helper sends each question separately to POST $ARENO_TRAIN_URL/v1/chat/completions and scores choices[0].message.content.
 Use the existing ARENO_TRAIN_URL and ARENO_TRAIN_TOKEN. Never reveal the token.
+
+These are Pi skills. Read the relevant SKILL.md files from the loaded AReno skills before using them.
+- areno-rsi-dataset-prepare skill — When asked to train, use this first. Choose the amount and mix of verified data based on coverage and budget. Write generate.py as described in the skill and run python3 "\$ARENO_DATASET_SCRIPT" init generate.py to prepare train.jsonl and a fixed held-out set in eval.jsonl. Reuse them on follow-ups.
+- areno-serve-eval skill — Before the first update, run python3 "\$ARENO_EVAL_SCRIPT" eval.jsonl and inspect the baseline. It sends each prompt separately to POST $ARENO_TRAIN_URL/v1/chat/completions and scores choices[0].message.content.
+- areno-serve-train skill — Train only on train.jsonl with python3 "\$SKILL_DIR/scripts/train.py" train (POST /train). After every update, including the last, it evaluates with unchanged scoring and decoding settings. Pass the same --judge to both helpers for custom scoring.
+- areno-serve-save skill — Use POST /save to save the evaluated weights when requested.
+
+Omit the Bash timeout for evaluation and training commands. Wait for each evaluation to finish.
+Report the measured score for each version, compare with the baseline and previous version, and flag regressions. If results fall short, inspect by_category and decide whether more data would help. Use the dataset preparation skill and python3 "\$ARENO_DATASET_SCRIPT" extend additional.py to add fresh cases for weak categories as needed. Keep held-out cases and variants out of training. Respect the requested budget and stopping rule. If evaluation fails, pause training and report why.
+
 EOF
 )
+pi_tools=read,bash,write
+if ((goal_mode)); then
+  pi_tools+=,rsi_goal
+  rsi_prompt+=$'\n\nUse the rsi_goal tool to plan before starting. Record the user’s acceptance criteria and whether training is requested. Include target only for a requested minimum held-out score, normalized to [0, 1]. Never invent a threshold. Use action complete with evidence and the evaluated version after meeting all criteria. If blocked, evaluation fails or the requested budget runs out, use action blocked and explain why.'
+fi
+rsi_prompt+=$'\n\nUser request'
+printf '%s\n' "$rsi_prompt" > "$run/agent/prefix.txt"
+if [[ -n "$goal" ]]; then
+  # Pi only expands a skill command at the start of a message.
+  command_prefix=''
+  if [[ "$goal" = /skill:* ]]; then
+    command_prefix=${goal%%[[:space:]]*}
+    goal=${goal#"$command_prefix"}
+    goal=${goal#[[:space:]]}
+    command_prefix+=" "
+  fi
+  goal="$command_prefix$rsi_prompt"$'\n'"$goal"
+  printf '%s' "$goal" > "$run/prompt.txt"
+fi
 run_pi() (
   cd "$run/work"
   # Keep the training helper's default path while Pi discovers the whole collection.
@@ -350,15 +417,15 @@ run_pi() (
     TERM="${TERM:-xterm-256color}" COLORTERM="${COLORTERM:-}" \
     HOME="$run/home" PI_CODING_AGENT_DIR="$run/agent" PI_OFFLINE=1 \
     ARENO_TRAIN_URL="$ARENO_TRAIN_URL" ARENO_TRAIN_TOKEN="$ARENO_TRAIN_TOKEN" \
+    ARENO_RSI_GOAL="$goal_mode" \
+    ARENO_DATASET_SCRIPT="$dataset_script" \
     ARENO_EVAL_SCRIPT="$eval_script" ARENO_EVAL_LOG="$run/eval-results.jsonl" \
     SKILL_DIR="$skills_dir/areno-serve-train" NO_PROXY=127.0.0.1,localhost CUDA_VISIBLE_DEVICES="" \
     "$pi" --offline --no-session --no-extensions --no-mcp --no-context-files \
-    --no-prompt-templates --no-approve --tools read,bash,write --skill "$skills_dir" \
-    --append-system-prompt "$rsi_prompt" --model areno/policy --thinking off "$@"
+    --no-prompt-templates --no-approve --tools "$pi_tools" --skill "$skills_dir" --extension "$extension" \
+    --model areno/policy --thinking off "$@"
 )
 if ((interactive)); then
-  # Pi needs both terminal descriptors. Even after --, @ starts a file argument.
-  if [[ "$goal" = @* ]]; then goal=" $goal"; fi
   if [[ -n "$goal" ]]; then run_pi -- "$goal"; else run_pi; fi
 else
   run_pi --print < "$run/prompt.txt" | tee "$run/pi.log"
