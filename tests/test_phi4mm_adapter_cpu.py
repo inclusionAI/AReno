@@ -128,6 +128,28 @@ def test_phi4mm_head_preserves_fp32_logits_and_tied_gradients():
     torch.testing.assert_close(model.model.embed_tokens.weight.grad, ref_weight.grad.bfloat16(), rtol=0, atol=0)
 
 
+def test_phi4mm_shared_tail_and_vision_mode_are_independently_writable():
+    model = Phi4MMForCausalLM(_tiny_model_config())
+    caches = model.allocate_kv_caches(3, 4, torch.device("cpu"))
+    model.set_kv_caches(caches, num_slots=3)
+    for key, value in caches:
+        for cache in (key, value):
+            cache.zero_()
+            cache[0].fill_(2)
+    model.copy_kv_cache_page(0, 1, 3)
+    for key, value in caches:
+        for cache in (key, value):
+            torch.testing.assert_close(cache[1, :3], cache[0, :3])
+            assert not cache[1, 3:].any()
+            cache[1, 0].zero_()
+            assert cache[0].eq(2).all()
+    model.model.vision_lora_slots[0] = True
+    model.copy_recurrent_cache_slots(0, [1, 2])
+    assert model.model.vision_lora_slots.tolist() == [True, True, True]
+    model.reset_recurrent_cache_slots(torch.tensor([1]))
+    assert model.model.vision_lora_slots.tolist() == [True, False, True]
+
+
 @pytest.fixture
 def cpu_reference_kernels(monkeypatch):
     def embedding(input_ids, weight, vocab_start, vocab_end):

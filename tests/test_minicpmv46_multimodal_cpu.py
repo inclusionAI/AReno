@@ -60,6 +60,39 @@ def test_minicpmv46_adapter_maps_nested_text_and_vision_config():
     assert config.image_token_id == 99
 
 
+def test_minicpmv46_shared_tail_and_recurrent_states_are_independently_writable():
+    pytest.importorskip("triton")
+    from areno.models.minicpmv46.model import MiniCPMV46Adapter
+
+    hf_config = _config()
+    hf_config["text_config"].update(num_hidden_layers=2, layer_types=["linear_attention", "full_attention"])
+    adapter = MiniCPMV46Adapter()
+    model = adapter.build(adapter.config_from_hf(hf_config))
+    caches = model.allocate_kv_caches(3, 4, torch.device("cpu"))
+    model.set_kv_caches(caches, num_slots=3)
+    for cache in caches[0]:
+        cache.zero_()
+        cache[0].fill_(2)
+    model.copy_kv_cache_page(0, 1, 3)
+    for cache in caches[0]:
+        torch.testing.assert_close(cache[1, :3], cache[0, :3])
+        assert not cache[1, 3:].any()
+        cache[1, 0].zero_()
+        assert cache[0].eq(2).all()
+    attention = model.layers[0].attention
+    for cache in (attention.state_cache, attention.conv_cache):
+        cache[0].fill_(3)
+    model.copy_recurrent_cache_slots(0, [1, 2])
+    for cache in (attention.state_cache, attention.conv_cache):
+        torch.testing.assert_close(cache[1], cache[0])
+        torch.testing.assert_close(cache[2], cache[0])
+        cache[1].zero_()
+        assert cache[0].eq(3).all()
+    model.reset_recurrent_cache_slots(torch.tensor([2]))
+    assert not attention.state_cache[2].any()
+    assert not attention.conv_cache[2].any()
+
+
 def test_minicpmv46_config_is_not_claimed_by_qwen35_vl_adapter():
     pytest.importorskip("triton")
     from areno.models.minicpmv46.model import MiniCPMV46Adapter
@@ -247,6 +280,31 @@ def test_minicpmv46_full_checkpoint_keeps_frozen_media_weights():
 
     assert any(key.startswith("model.vision_tower.") for key in tensors)
     assert any(key.startswith("model.merger.") for key in tensors)
+
+
+@pytest.mark.parametrize("tied", [True, False])
+def test_minicpmv46_checkpoint_preserves_updated_norm_scales(tmp_path, tied):
+    pytest.importorskip("triton")
+    from areno.models.minicpmv46.checkpoint import load_minicpmv46_weights, save_minicpmv46_weights
+    from areno.models.minicpmv46.model import MiniCPMV46Adapter
+
+    adapter = MiniCPMV46Adapter()
+    config = adapter.config_from_hf(_config())
+    config.tie_word_embeddings = tied
+    model = adapter.build(config)
+    assert (model.lm_head.weight is model.embed_tokens.weight) == tied
+    with torch.no_grad():
+        for name, parameter in model.named_parameters():
+            parameter.uniform_(-0.2, 0.2)
+            if "norm" in name and name.endswith("weight"):
+                values = torch.tensor([1e-6, 1.000001, 0.2, -0.3], dtype=parameter.dtype)
+                parameter.copy_(values.repeat(parameter.numel() // 4).reshape_as(parameter))
+    saved = save_minicpmv46_weights(model, tmp_path / "checkpoint", None)
+    restored = adapter.build(config)
+    load_minicpmv46_weights(restored, saved)
+
+    for name, parameter in model.named_parameters():
+        torch.testing.assert_close(restored.state_dict()[name], parameter, atol=0, rtol=0, msg=name)
 
 
 def test_minicpmv46_gdn_uses_configured_key_and_value_heads():

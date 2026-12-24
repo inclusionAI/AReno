@@ -234,7 +234,8 @@ def test_chunked_prefill_runs_intermediate_chunks_without_sampling():
     assert state.finish_reason == ["length"]
 
 
-def test_cached_generation_reprefills_at_model_declared_cache_boundary():
+@pytest.mark.parametrize("shared", [False, True])
+def test_cached_generation_reprefills_at_model_declared_cache_boundary(shared):
     """The generic scheduler replaces a stale cache with a full prefill before decode."""
 
     class RePrefillManager(_FakeInferenceManager):
@@ -244,19 +245,26 @@ def test_cached_generation_reprefills_at_model_declared_cache_boundary():
 
         def _infer_next_token_tensor(self, payload):
             if int(payload.input_ids.numel()) == 33:
+                # A packed rebuild must never scatter two tokens to the same
+                # shared KV address. All siblings refresh before decode resumes.
+                coordinates = list(
+                    zip(payload.raw["cache_block_ids"].tolist(), payload.raw["cache_block_offsets"].tolist())
+                )
+                assert len(set(coordinates)) == len(coordinates)
                 self.reprefill_payload = payload
             return super()._infer_next_token_tensor(payload)
 
     manager = RePrefillManager()
     manager.worker.model = SimpleNamespace(cache_reprefill_required=lambda lengths: lengths.eq(32))
     state = InferenceBatchState(
-        prompts=[list(range(32))],
+        prompts=[list(range(32))] * (2 if shared else 1),
         max_new_tokens=2,
-        max_running_seqs=1,
+        max_running_seqs=2 if shared else 1,
         max_cache_len=40,
         max_prefill_tokens=64,
         kv_block_size=8,
-        num_cache_blocks=5,
+        num_cache_blocks=6 if shared else 5,
+        share_prompt_kv=shared,
     )
     ctx = SimpleNamespace(is_rank0=True, dp_rank=0, dp_size=1)
 
@@ -265,13 +273,14 @@ def test_cached_generation_reprefills_at_model_declared_cache_boundary():
             state,
             SamplingParams(),
             eos_token_id=None,
-            prompt_indices=[0],
+            prompt_indices=list(range(2 if shared else 1)),
         )
 
-    assert state.generated == [[1, 1]]
+    assert state.generated == [[1, 1]] * (2 if shared else 1)
     assert manager.reprefill_payload is not None
     assert manager.reprefill_payload.input_ids.tolist() == [*range(32), 1]
-    assert manager.ops == [("sample_prefill", 1), ("sample_prefill", 1)]
+    assert manager.ops == [("sample_prefill", 2 if shared else 1), *[("sample_prefill", 1)] * (2 if shared else 1)]
+    assert all(count == 0 for count in state._block_refcounts)
 
 
 def test_prefill_reserves_prompt_blocks_without_max_new_token_overreservation():
@@ -888,7 +897,9 @@ def test_blocking_rollout_submits_rows_beyond_running_capacity_as_worker_pending
     assert result.response_ids == [[11], [12], [13], [14]]
 
 
-@pytest.mark.parametrize("model_type", ["qwen3", "qwen3_5", "qwen3_5_vl", "llama", "olmo2", "gemma4"])
+@pytest.mark.parametrize(
+    "model_type", ["qwen3", "qwen3_5", "qwen3_5_vl", "llama", "olmo2", "gemma4", "phi4mm", "minicpmv46"]
+)
 def test_blocking_rollout_enables_shared_kv_only_for_supported_inputs(monkeypatch, model_type):
     class ClusterStub:
         def __init__(self):
@@ -953,7 +964,7 @@ def test_blocking_rollout_enables_shared_kv_only_for_supported_inputs(monkeypatc
     assert [payload.num_blocks for payload in cluster.payloads] == [4, 3, 2, 4]
 
 
-@pytest.mark.parametrize("model_type", ["qwen3_moe", "phi4mm", "bailing"])
+@pytest.mark.parametrize("model_type", ["qwen3_moe", "qwen3_5_vl_moe", "bailing"])
 def test_shared_prompt_kv_leaves_other_model_families_independent(monkeypatch, model_type):
     monkeypatch.setenv("ARENO_SHARE_PROMPT_KV", "1")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
@@ -1529,12 +1540,13 @@ def test_shared_multimodal_prompt_groups_use_content_positions_and_order(media_k
     assert sorted(state._free_recurrent_slots) == list(range(5))
 
 
-def test_qwen35_vl_engine_shares_equal_media_and_sizes_distinct_media_independently(monkeypatch):
+@pytest.mark.parametrize("model_type", ["qwen3_5_vl", "gemma4", "minicpmv46", "phi4mm"])
+def test_multimodal_engine_shares_equal_media_and_sizes_distinct_media_independently(monkeypatch, model_type):
     monkeypatch.setenv("ARENO_SHARE_PROMPT_KV", "1")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     engine = object.__new__(ArenoEngine)
     engine.config = SimpleNamespace(
-        model=SimpleNamespace(model_type="qwen3_5_vl", dtype=torch.bfloat16),
+        model=SimpleNamespace(model_type=model_type, dtype=torch.bfloat16),
         runtime=SimpleNamespace(device_type="cuda"),
         tp_size=1,
         dp_size=1,

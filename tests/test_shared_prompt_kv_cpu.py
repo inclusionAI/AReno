@@ -25,6 +25,11 @@ def test_shared_prompt_kv_capabilities_cover_validated_families():
     assert gemma4 is not None
     assert gemma4.allow_prompt_features
 
+    for model_type in ("phi4mm", "minicpmv46"):
+        capability = shared_prompt_kv_capability(_model(model_type))
+        assert capability is not None
+        assert capability.allow_prompt_features
+
 
 def test_shared_prompt_kv_capabilities_fall_back_for_unknown_and_moe_models():
     assert shared_prompt_kv_capability(_model("gemma4", enable_moe_block=True)) is None

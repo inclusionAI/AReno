@@ -30,14 +30,19 @@ NPU extension build. Keep the existing PyTorch/torch_npu/CANN versions and use
 ``ARENO_SHARE_PROMPT_KV``
    Set ``ARENO_SHARE_PROMPT_KV=1`` to share prompt KV between contiguous duplicate
    prompts in a synchronous rollout. The supported families are Qwen3 dense,
-   Llama, OLMo 2 and Qwen3.5 dense in BF16 on one CUDA GPU with TP=1, DP=1 and
-   the base policy. Qwen3.5 also supports image and video inputs. Media contents,
+   Llama, OLMo 2, Qwen3.5 dense, Gemma4, MiniCPM-V 4.6 and Phi-4 Multimodal
+   in BF16 on one CUDA GPU with TP=1, DP=1 and the base policy. Qwen3.5 and
+   Gemma4 also support image and video inputs. MiniCPM-V and Phi-4 support
+   image inputs. Media contents,
    grids, positions and ordering must match for prompts to share a prefill.
    Each rollout owns its cache namespace. Complete prompt pages use
    reference counts, partial tail pages use copy-on-write, and response pages
-   belong to individual samples. Qwen3.5 copies convolution and recurrent state
-   into private slots before samples decode independently.
-   OLMo 2 and Qwen3.5 dense use the row-count-invariant linear
+   belong to individual samples. Qwen3.5 and MiniCPM-V copy convolution and
+   recurrent state into private slots before samples decode independently.
+   Phi-4 also copies the per-request vision-LoRA mode. At its LongRoPE boundary,
+   sibling cache rebuilds run sequentially to avoid concurrent writes to shared
+   pages.
+   OLMo 2, Qwen3.5 dense, Gemma4, MiniCPM-V and Phi-4 use the row-count-invariant linear
    kernel for both independent and shared single-GPU BF16 prefill to preserve
    numerical agreement through residual blocks and recurrent state updates.
    Duplicate prompts use compact BF16 prefill with a row-count-invariant CUDA

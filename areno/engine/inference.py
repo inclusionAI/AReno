@@ -738,15 +738,25 @@ class InferenceManager:
 
         refreshed_indices = torch.nonzero(reprefill_mask, as_tuple=False).flatten()
         refreshed_rows = [int(row) for row in active_rows[refreshed_indices].detach().cpu().tolist()]
-        payload = PrefillPayload.from_state_payload(
-            state.build_cache_reprefill_payload(refreshed_rows, generated, response_lens),
-            sampling_params=sampling_params,
-            sample_step=sample_step,
-            eos_token_id=eos_token_id,
-            sample_generator=sample_generator,
-            return_logprobs=True,
-        )
-        refreshed_tokens, refreshed_logprobs = self._infer_next_token_tensor(payload)
+        # Shared siblings cross the boundary together. Rebuild them in order so
+        # the prefill scatter never writes the same shared cache slot concurrently.
+        row_groups = [[row] for row in refreshed_rows] if state.share_prompt_kv else [refreshed_rows]
+        token_parts = []
+        logprob_parts = []
+        for rows in row_groups:
+            payload = PrefillPayload.from_state_payload(
+                state.build_cache_reprefill_payload(rows, generated, response_lens),
+                sampling_params=sampling_params,
+                sample_step=sample_step,
+                eos_token_id=eos_token_id,
+                sample_generator=sample_generator,
+                return_logprobs=True,
+            )
+            tokens, logprobs = self._infer_next_token_tensor(payload)
+            token_parts.append(tokens)
+            logprob_parts.append(logprobs)
+        refreshed_tokens = torch.cat(token_parts)
+        refreshed_logprobs = torch.cat(logprob_parts)
         result_tokens = torch.empty_like(next_tokens)
         result_logprobs = torch.empty(next_tokens.shape, device=self.device, dtype=refreshed_logprobs.dtype)
         result_tokens[refreshed_indices] = refreshed_tokens

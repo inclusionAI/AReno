@@ -140,13 +140,16 @@ def _load_embedding_norm_head(
     model: MiniCPMV46ForCausalLM, index: SafetensorsIndex, rank: int, world_size: int
 ) -> None:
     load_embedding_norm_head(model, index, TOP_LEVEL_SPEC, rank, world_size)
-    model.norm.weight.add_(1.0)
+    model.norm.weight.copy_(
+        (index.get_tensor(TOP_LEVEL_SPEC.norm_key).double() + 1.0).to(dtype=model.norm.weight.dtype)
+    )
 
 
 def _save_embedding_norm_head(tensors: dict[str, torch.Tensor | None], model: MiniCPMV46ForCausalLM) -> None:
     save_embedding_norm_head(tensors, model, TOP_LEVEL_SPEC)
+    # Preserve FP32 scales through the checkpoint's subtract/add-one transform.
     tensors[TOP_LEVEL_SPEC.norm_key] = rank0_tensor(
-        model.norm.weight if isinstance(tensors, PolicyTensorStore) else model.norm.weight - 1.0
+        model.norm.weight if isinstance(tensors, PolicyTensorStore) else model.norm.weight.double() - 1.0
     )
 
 
@@ -212,7 +215,7 @@ def _save_layer(tensors: dict[str, torch.Tensor | None], layer: MiniCPMDecoderLa
     for spec in LAYER_NORM_SPECS:
         value = _attr_path(layer, spec.attr)
         tensors[spec.key.format(prefix=prefix)] = rank0_tensor(
-            value if isinstance(tensors, PolicyTensorStore) else value - 1.0
+            value if isinstance(tensors, PolicyTensorStore) else value.double() - 1.0
         )
     gate_weight, up_weight = gather_tensor_parallel_column_tensors(
         list(_attr_path(layer, GATE_UP_WEIGHT_SPEC.dst_attr).split(layer.mlp.gate_up_proj.local_out_features, dim=0))
@@ -335,10 +338,10 @@ def _save_full_attention(tensors: dict[str, torch.Tensor | None], attn: MiniCPMF
     tensors[f"{prefix}.self_attn.o_proj.weight"] = gather_tensor_parallel_tensor(attn.o_proj.weight, dim=1)
     policy = isinstance(tensors, PolicyTensorStore)
     tensors[f"{prefix}.self_attn.q_norm.weight"] = rank0_tensor(
-        attn.q_norm.weight if policy else attn.q_norm.weight - 1.0
+        attn.q_norm.weight if policy else attn.q_norm.weight.double() - 1.0
     )
     tensors[f"{prefix}.self_attn.k_norm.weight"] = rank0_tensor(
-        attn.k_norm.weight if policy else attn.k_norm.weight - 1.0
+        attn.k_norm.weight if policy else attn.k_norm.weight.double() - 1.0
     )
 
 
