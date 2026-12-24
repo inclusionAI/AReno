@@ -79,6 +79,7 @@ class Trainer:
         self._step_wall_start: float | None = None
         self._rollout_session_depth = 0
         self._rollout_wall_start: float | None = None
+        self._async_overlap = False
         self._usage_stats: UsageStats | None = None
         self._usage_stats_mode: str | None = (
             "inference" if getattr(self._custom_config, "inference_only", False) else "trainer"
@@ -171,8 +172,9 @@ class Trainer:
         if self._backend is None or self._ctx is None:
             raise RuntimeError("Trainer is not initialized")
         if self._rollout_session_depth == 0:
-            self._begin_step()
-            self._rollout_wall_start = time.perf_counter()
+            if not self._async_overlap:
+                self._begin_step()
+                self._rollout_wall_start = time.perf_counter()
             self._backend.begin_rollout_session(self._ctx)
         self._rollout_session_depth += 1
 
@@ -182,8 +184,9 @@ class Trainer:
         if self._backend is None or self._ctx is None:
             raise RuntimeError("Trainer is not initialized")
         if self._rollout_session_depth == 0:
-            self._begin_step()
-            self._rollout_wall_start = time.perf_counter()
+            if not self._async_overlap:
+                self._begin_step()
+                self._rollout_wall_start = time.perf_counter()
             await self._backend.begin_rollout_session_async(self._ctx)
         self._rollout_session_depth += 1
 
@@ -242,7 +245,8 @@ class Trainer:
             try:
                 self._backend.end_rollout_session(self._ctx)
             finally:
-                self._finish_rollout_timing()
+                if not self._async_overlap:
+                    self._finish_rollout_timing()
 
     async def end_rollout_session_async(self) -> None:
         """Async variant of :meth:`end_rollout_session`."""
@@ -256,7 +260,8 @@ class Trainer:
             try:
                 await self._backend.end_rollout_session_async(self._ctx)
             finally:
-                self._finish_rollout_timing()
+                if not self._async_overlap:
+                    self._finish_rollout_timing()
 
     def _finish_rollout_timing(self) -> None:
         """Record one rollout-session wall time for the current policy step."""
@@ -395,7 +400,8 @@ class Trainer:
         # rollouts before train stay on the same step instead of bumping twice.
         if self._rollout_session_depth <= 0:
             raise RuntimeError("rollout_token_batch must be called inside `async with trainer.rollout_session(...)`")
-        self._begin_step()
+        if not self._async_overlap:
+            self._begin_step()
         result = self._backend.rollout_batch(
             self._ctx,
             _normalize_prompt_token_batch(prompt_tokens),
@@ -420,7 +426,8 @@ class Trainer:
             raise RuntimeError(
                 "rollout_token_batch_async must be called inside `async with trainer.rollout_session(...)`"
             )
-        self._begin_step()
+        if not self._async_overlap:
+            self._begin_step()
         rollout_async = getattr(self._backend, "rollout_batch_async")
         result = await rollout_async(
             self._ctx,
@@ -450,6 +457,28 @@ class Trainer:
             max_running_prompts=max_running_prompts,
             proxy=proxy,
         )
+
+    def enable_async_overlap(self, *, policy_sync_timeout_s: float | None = None) -> None:
+        """Give rollout and training separate step ownership on supported backends."""
+
+        if self._backend is None or self._ctx is None:
+            raise RuntimeError("Trainer is not initialized")
+        self._backend.enable_async_overlap(policy_sync_timeout_s=policy_sync_timeout_s)
+        self._async_overlap = True
+
+    def rollout_policy_version(self) -> int | None:
+        """Return the policy version currently used by the rollout engine."""
+
+        if self._backend is None or self._ctx is None:
+            raise RuntimeError("Trainer is not initialized")
+        return self._backend.rollout_policy_version(self._ctx)
+
+    def train_policy_version(self) -> int | None:
+        """Return the latest completed optimizer version."""
+
+        if self._backend is None or self._ctx is None:
+            raise RuntimeError("Trainer is not initialized")
+        return self._backend.train_policy_version(self._ctx)
 
     def train(
         self,
@@ -621,6 +650,7 @@ class Trainer:
         finally:
             self._backend = None
             self._initialized = False
+            self._async_overlap = False
             if self._usage_stats is not None:
                 self._usage_stats.close()
                 self._usage_stats = None
