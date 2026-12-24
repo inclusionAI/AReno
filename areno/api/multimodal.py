@@ -139,7 +139,54 @@ def encode_processor_messages(
         features["modality_token_ids"] = token_ids
         if token_ids.get("image") is not None:
             features["image_token_id"] = token_ids["image"]
+    if type(processor).__name__ == "Qwen3VLProcessor":
+        positions = _qwen3_vl_mrope_positions(tokens, features, int(processor.image_processor.merge_size))
+        if positions is not None:
+            features["mrope_position_ids"] = positions
+        if features.get("image_grid_thw") is not None and features.get("video_grid_thw") is not None:
+            features["multimodal_token_ids"] = [token for token in tokens if token in token_ids.values()]
     return tokens, features or None
+
+
+def _qwen3_vl_mrope_positions(tokens: list[int], features: dict[str, Any], merge: int) -> Any | None:
+    """Follow Qwen3.5's frame-separated image/video MRoPE layout."""
+
+    import torch
+
+    token_ids = features.get("modality_token_ids") or {}
+    grids = {}
+    for modality in ("image", "video"):
+        grid = features.get(f"{modality}_grid_thw")
+        if grid is None:
+            continue
+        rows = torch.as_tensor(grid).reshape(-1, 3).tolist()
+        if modality == "video":
+            rows = [[1, h, w] for t, h, w in rows for _ in range(t)]
+        grids[token_ids[modality]] = iter(rows)
+    if not grids:
+        return None
+    positions = torch.empty(3, len(tokens), dtype=torch.long)
+    cursor = 0
+    next_position = 0
+    while cursor < len(tokens):
+        token = tokens[cursor]
+        if token not in grids:
+            positions[:, cursor] = next_position
+            next_position += 1
+            cursor += 1
+            continue
+        t, h, w = next(grids[token])
+        if h % merge or w % merge:
+            raise ValueError("visual grid height/width must be divisible by spatial_merge_size")
+        axes = torch.meshgrid(torch.arange(t), torch.arange(h // merge), torch.arange(w // merge), indexing="ij")
+        visual_positions = torch.stack(axes).reshape(3, -1)
+        count = visual_positions.shape[1]
+        if tokens[cursor : cursor + count] != [token] * count:
+            raise ValueError("visual grid does not match expanded image/video tokens")
+        positions[:, cursor : cursor + count] = visual_positions + next_position
+        next_position += max(t, h // merge, w // merge)
+        cursor += count
+    return positions
 
 
 def _ensure_gemma4_torchvision_video_fps(processor: Any) -> None:

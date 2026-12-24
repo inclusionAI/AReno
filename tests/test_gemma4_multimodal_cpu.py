@@ -2,12 +2,142 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
 import torch
+import torch.nn.functional as F
 
 import areno.api.multimodal as multimodal
 from areno.api.multimodal import encode_processor_messages, record_has_multimodal
 from areno.engine.data.batch import to_device
 from areno.engine.data.rollout_state import InferenceBatchState
+
+
+@pytest.fixture
+def gemma4_text_model(monkeypatch):
+    from areno.engine.layers import linear, norm, vocab
+    from areno.models.gemma4 import model as gemma4
+
+    def rmsnorm(x, weight, eps):
+        result = (x.float() * torch.rsqrt(x.float().square().mean(-1, keepdim=True) + eps)).to(x.dtype)
+        return result if weight is None else result * weight.to(x.dtype)
+
+    def embedding(ids, weight, vocab_start, vocab_end):
+        return F.embedding(ids - vocab_start, weight)
+
+    def gelu_and_mul(x):
+        gate, up = x.chunk(2, dim=-1)
+        return F.gelu(gate, approximate="tanh") * up
+
+    monkeypatch.setattr(norm, "_areno_rmsnorm_no_compile", rmsnorm)
+    monkeypatch.setattr(linear, "areno_linear", F.linear)
+    monkeypatch.setattr(vocab, "areno_vocab_embedding", embedding)
+    monkeypatch.setattr(gemma4, "_areno_optional_scale_rmsnorm_no_compile", rmsnorm)
+    monkeypatch.setattr(gemma4, "_areno_gelu_tanh_and_mul_no_compile", gelu_and_mul)
+    monkeypatch.setattr(
+        gemma4.Gemma4Attention,
+        "forward_infer",
+        lambda self, q, k, v, meta: self.forward_train(q, k, v, None),
+    )
+    config = gemma4.Gemma4Adapter().config_from_hf(
+        {
+            "model_type": "gemma4",
+            "vocab_size": 64,
+            "hidden_size": 32,
+            "intermediate_size": 64,
+            "num_hidden_layers": 4,
+            "num_attention_heads": 2,
+            "num_key_value_heads": 1,
+            "head_dim": 8,
+            "global_head_dim": 16,
+            "max_position_embeddings": 32,
+            "layer_types": ["sliding_attention", "full_attention"] * 2,
+            "sliding_window": 4,
+            "num_kv_shared_layers": 2,
+            "hidden_size_per_layer_input": 8,
+            "use_double_wide_mlp": True,
+            "final_logit_softcapping": 3.0,
+            "dtype": "float32",
+        }
+    )
+    config.attn_backend = "native"
+    torch.manual_seed(2026)
+    model = gemma4.Gemma4Adapter().build(config)
+    with torch.no_grad():
+        for parameter in model.parameters():
+            if parameter.ndim > 1:
+                parameter.normal_(std=0.02)
+    return model
+
+
+@pytest.mark.parametrize("mode", ["prefill", "decode"])
+def test_gemma4_inference_covers_ple_and_decoder_with_invariant_linear(gemma4_text_model, mode):
+    from areno.engine.layers.linear import _BATCH_INVARIANT_PREFILL
+    from areno.engine.runtime.metadata import InferMeta
+
+    model = gemma4_text_model
+    seen = []
+    handles = [
+        module.register_forward_pre_hook(lambda *args: seen.append(_BATCH_INVARIANT_PREFILL.get()))
+        for module in (model.per_layer_model_projection, model.layers[0], model.lm_head)
+    ]
+    try:
+        with torch.no_grad():
+            model(torch.tensor([[3, 4, 5]]), infer_meta=InferMeta(mode=mode))
+        assert seen == [True, True, True]
+        assert not _BATCH_INVARIANT_PREFILL.get()
+        seen.clear()
+        output = model(torch.tensor([[3, 4, 5]]))
+        output.logits_shard.square().mean().backward()
+        assert seen == [False, False, False]
+        assert model.per_layer_model_projection.weight.grad.abs().max() > 0
+    finally:
+        for handle in handles:
+            handle.remove()
+
+
+def test_gemma4_kv_allocation_preserves_cross_layer_sharing(gemma4_text_model):
+    model = gemma4_text_model
+    caches = model.allocate_kv_caches(3, 4, torch.device("cpu"))
+    model.set_kv_caches(caches)
+
+    assert caches[0] is caches[2]
+    assert caches[1] is caches[3]
+    assert caches[0][0].shape == (3, 4, 1, 8)
+    assert caches[1][0].shape == (3, 4, 1, 16)
+    assert model.layers[2].self_attn.k_cache is model.layers[0].self_attn.k_cache
+    assert model.layers[3].self_attn.v_cache is model.layers[1].self_attn.v_cache
+    for layer_caches in caches[:2]:
+        for cache in layer_caches:
+            cache.zero_()
+            cache[0].fill_(2)
+    model.copy_kv_cache_page(0, 1, 3)
+    for layer_caches in caches:
+        for cache in layer_caches:
+            torch.testing.assert_close(cache[1, :3], cache[0, :3])
+            assert not cache[1, 3:].any()
+
+
+@pytest.mark.parametrize("batched", [False, True])
+def test_gemma4_video_accepts_concatenated_frames_and_batched_frames(gemma4_text_model, batched):
+    model = gemma4_text_model
+    pixels = torch.randn(2, 4, 3)
+    positions = torch.zeros(2, 4, 2, dtype=torch.long)
+
+    class VisionTower(torch.nn.Module):
+        def forward(self, pixel_values, pixel_position_ids, return_dict):
+            torch.testing.assert_close(pixel_values, pixels)
+            torch.testing.assert_close(pixel_position_ids, positions)
+            return SimpleNamespace(last_hidden_state=torch.ones(2, 4, model.config.hidden_size))
+
+    model.vision_tower = VisionTower()
+    model.embed_vision = torch.nn.Identity()
+    features = {
+        "pixel_values_videos": pixels.unsqueeze(0) if batched else pixels,
+        "video_position_ids": positions.unsqueeze(0) if batched else positions,
+    }
+    result = model._project_modality(features, "video", torch.device("cpu"), torch.float32)
+
+    assert result.shape == (8, model.config.hidden_size)
 
 
 class _NativeProcessor:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 import torch
 from torch import nn
 
@@ -60,3 +61,26 @@ def test_olmo2_decoder_applies_post_norm_before_residual_add():
     output = post_norm_residual(output, output, nn.Identity())
 
     torch.testing.assert_close(output, hidden * 4)
+
+
+@pytest.mark.parametrize("mode", ["prefill", "decode", None])
+@pytest.mark.parametrize("tp_size", [1, 2])
+def test_olmo2_invariant_linear_is_scoped_to_single_rank_prefill(monkeypatch, mode, tp_size):
+    from types import SimpleNamespace
+
+    from areno.engine.layers.linear import _BATCH_INVARIANT_PREFILL
+    from areno.engine.runtime.metadata import InferMeta
+    from areno.models.olmo2 import model as olmo2
+
+    observed = []
+
+    def capture_forward(self, *args):
+        observed.append(_BATCH_INVARIANT_PREFILL.get())
+
+    monkeypatch.setattr(olmo2.Qwen3ForCausalLM, "forward", capture_forward)
+    monkeypatch.setattr(olmo2, "get_tp_context", lambda: SimpleNamespace(world_size=tp_size))
+    model = object.__new__(olmo2.Olmo2ForCausalLM)
+    model.forward(torch.zeros(1, 2, dtype=torch.long), infer_meta=InferMeta(mode=mode) if mode else None)
+
+    assert observed == [mode == "prefill" and tp_size == 1]
+    assert not _BATCH_INVARIANT_PREFILL.get()

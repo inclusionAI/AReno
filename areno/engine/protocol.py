@@ -90,6 +90,8 @@ class RolloutPayload:
     decode_progress_interval_s: float = 0.0
     cancel_flags: torch.Tensor | None = None
     cancel_indices_by_dp: list[list[int]] | None = None
+    share_prompt_kv: bool = False
+    collect_metrics: bool = False
 
 
 @dataclass(slots=True)

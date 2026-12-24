@@ -13,7 +13,14 @@ from torch import nn
 from areno.accel.utils import is_cuda_graph_capturing
 from areno.engine.config import ModelConfig, _parse_dtype
 from areno.engine.layers.attention import CausalSelfAttention
-from areno.engine.layers.linear import MergedColumnParallelLinear, RowParallelLinear, mark_tensor_parallel_parameter
+from areno.engine.layers.attention_backend.infer import build_infer_attention_backend
+from areno.engine.layers.linear import (
+    MergedColumnParallelLinear,
+    RowParallelLinear,
+    _areno_linear_forward,
+    batch_invariant_prefill_context,
+    mark_tensor_parallel_parameter,
+)
 from areno.engine.layers.mlp import GatedMLP
 from areno.engine.layers.norm import RMSNorm
 from areno.engine.layers.vocab import VocabParallelEmbedding, VocabParallelLMHead
@@ -25,8 +32,10 @@ from areno.engine.parallel.collectives import (
     scatter_to_sequence_parallel_region,
     sequence_parallel_region,
 )
+from areno.engine.parallel.context import get_tp_context
 from areno.engine.runtime.metadata import InferMeta, TrainMeta
 from areno.engine.runtime.recompute import checkpoint_layer
+from areno.engine.shared_prompt_kv import SharedPromptKVCapability
 from areno.models.base import CausalLMOutput, ModelAdapter
 from areno.models.phi4mm.vision import Phi4MMExtendedEmbedding, Phi4MMVisionConfig
 
@@ -148,7 +157,8 @@ class _Phi4MMColumnLoRA(MergedColumnParallelLinear):
             else copy_to_tensor_parallel_region(x)
         )
         dropped = F.dropout(full_input, p=self.vision_lora_dropout, training=self.training)
-        delta = self.lora_B["vision"](self.lora_A["vision"](dropped)) * self.vision_lora_scale
+        latent = _areno_linear_forward(dropped, self.lora_A["vision"].weight, None)
+        delta = _areno_linear_forward(latent, self.lora_B["vision"].weight, None) * self.vision_lora_scale
         return output + delta * self.vision_lora_mask.to(device=delta.device, dtype=delta.dtype).unsqueeze(-1)
 
 
@@ -175,8 +185,8 @@ class _Phi4MMRowLoRA(RowParallelLinear):
         if self.vision_lora_mask is None or "vision" not in self.lora_A:
             return output
         dropped = F.dropout(x, p=self.vision_lora_dropout, training=self.training)
-        latent = all_reduce(self.lora_A["vision"](dropped))
-        delta = self.lora_B["vision"](latent) * self.vision_lora_scale
+        latent = all_reduce(_areno_linear_forward(dropped, self.lora_A["vision"].weight, None))
+        delta = _areno_linear_forward(latent, self.lora_B["vision"].weight, None) * self.vision_lora_scale
         delta = delta * self.vision_lora_mask.to(device=delta.device, dtype=delta.dtype).unsqueeze(-1)
         if is_sequence_parallel_active():
             delta = scatter_to_sequence_parallel_region(delta)
@@ -384,6 +394,12 @@ class Phi4MMAttention(CausalSelfAttention):
             config,
         )
         self.o_proj = _Phi4MMRowLoRA(config.num_attention_heads * config.head_dim, config.hidden_size, config)
+
+    def forward_infer(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, infer_meta: InferMeta) -> torch.Tensor:
+        # Shared admission changes decode batch sizes. Fix the reduction order on one GPU.
+        if self.infer_backend is None and get_tp_context().world_size == 1:
+            self.infer_backend = build_infer_attention_backend(self.attn_backend, decode_num_splits=1)
+        return super().forward_infer(q, k, v, infer_meta)
 
     def apply_rotary(
         self,
@@ -707,9 +723,13 @@ class Phi4MMForCausalLM(nn.Module):
         features: dict[str, Any] | list[dict[str, Any] | None] | None = None,
     ) -> CausalLMOutput:
         use_sequence_parallel = bool(train_meta is not None and train_meta.sequence_parallel)
-        with sequence_parallel_region(use_sequence_parallel):
+        invariant_inference = infer_meta is not None and get_tp_context().world_size == 1
+        with sequence_parallel_region(use_sequence_parallel), batch_invariant_prefill_context(invariant_inference):
             hidden_states = self.model(input_ids, position_ids, train_meta, infer_meta, features)
-            logits_shard = self.lm_head(hidden_states)
+            lm_head_hidden_states = hidden_states
+            if infer_meta is not None and infer_meta.prefill_logits_indices is not None:
+                lm_head_hidden_states = hidden_states.index_select(1, infer_meta.prefill_logits_indices)
+            logits_shard = self.lm_head(lm_head_hidden_states)
         return CausalLMOutput(logits_shard=logits_shard, hidden_states=hidden_states)
 
     def set_kv_caches(
@@ -727,6 +747,25 @@ class Phi4MMForCausalLM(nn.Module):
     def reset_recurrent_cache_slots(self, slots: torch.Tensor) -> None:
         if self.model.vision_lora_slots.numel() > 0:
             self.model.vision_lora_slots.index_fill_(0, slots, False)
+
+    @torch.no_grad()
+    def copy_kv_cache_page(self, source: int, destination: int, valid_tokens: int) -> None:
+        """Copy the valid part of a shared prompt tail before decoding a sibling."""
+
+        for layer in self.layers:
+            attention = layer.self_attn
+            attention.k_cache[destination, :valid_tokens].copy_(attention.k_cache[source, :valid_tokens])
+            attention.v_cache[destination, :valid_tokens].copy_(attention.v_cache[source, :valid_tokens])
+
+    @torch.no_grad()
+    def copy_recurrent_cache_slots(self, source: int, destinations: list[int]) -> None:
+        """Preserve each sibling's vision-LoRA mode after shared prompt admission."""
+
+        if destinations and self.model.vision_lora_slots.numel() > 0:
+            slots = torch.tensor(destinations, device=self.model.vision_lora_slots.device, dtype=torch.long)
+            self.model.vision_lora_slots.index_copy_(
+                0, slots, self.model.vision_lora_slots[source].expand(len(destinations))
+            )
 
     @torch.no_grad()
     def prepare_infer_weights(self) -> None:
@@ -807,6 +846,7 @@ class Phi4MMAdapter(ModelAdapter):
     """Translate the official Phi-4-Multimodal config into AReno semantics."""
 
     name = "phi4mm"
+    shared_prompt_kv = SharedPromptKVCapability(allow_prompt_features=True)
 
     def match_hf_config(self, hf_config: dict[str, Any]) -> bool:
         return str(hf_config.get("model_type", "")).lower() == self.name

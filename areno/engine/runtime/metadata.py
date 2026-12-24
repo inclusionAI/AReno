@@ -51,3 +51,4 @@ class InferMeta:
     capture_routing: bool = False
     captured_routing: dict[int, torch.Tensor] | None = None
     sequence_lengths: torch.Tensor | None = None  # Full prefill lengths, including future chunks.
+    prefill_logits_indices: torch.Tensor | None = None

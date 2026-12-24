@@ -21,10 +21,11 @@ from areno.engine.checkpoints.common import (
 )
 from areno.engine.config import ModelConfig
 from areno.engine.layers.attention import CausalSelfAttention
-from areno.engine.layers.linear import mark_tensor_parallel_parameter
+from areno.engine.layers.linear import batch_invariant_prefill_context, mark_tensor_parallel_parameter
 from areno.engine.layers.norm import RMSNorm
 from areno.engine.parallel.context import get_tp_context
 from areno.engine.runtime.metadata import InferMeta, TrainMeta
+from areno.engine.shared_prompt_kv import SharedPromptKVCapability
 from areno.models.base import ModelAdapter
 from areno.models.olmo2.checkpoint import CHECKPOINT_SPEC
 from areno.models.olmo2.config import config_from_hf
@@ -118,11 +119,25 @@ class Olmo2ForCausalLM(Qwen3ForCausalLM):
         super().__init__(config)
         self.layers = nn.ModuleList([Olmo2DecoderLayer(config, i) for i in range(config.num_hidden_layers)])
 
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        position_ids: torch.Tensor | None = None,
+        train_meta: TrainMeta | None = None,
+        infer_meta: InferMeta | None = None,
+    ):
+        # Post-norm residuals amplify shape-dependent BF16 GEMM rounding.
+        # Use the same reduction for independent and shared single-GPU prefill.
+        invariant_prefill = infer_meta is not None and infer_meta.mode == "prefill" and get_tp_context().world_size == 1
+        with batch_invariant_prefill_context(invariant_prefill):
+            return super().forward(input_ids, position_ids, train_meta, infer_meta)
+
 
 class Olmo2Adapter(ModelAdapter):
     """Adapter for Hugging Face checkpoints with ``model_type == 'olmo2'``."""
 
     name = "olmo2"
+    shared_prompt_kv = SharedPromptKVCapability()
 
     def match_hf_config(self, hf_config: dict[str, Any]) -> bool:
         return str(hf_config.get("model_type", "")).lower() == "olmo2"

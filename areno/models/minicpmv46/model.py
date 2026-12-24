@@ -37,7 +37,12 @@ from areno.accel.ops import log_once
 from areno.engine.config import ModelConfig, _parse_dtype
 from areno.engine.layers.attention_backend.infer import FlashAttnInferBackend, build_infer_attention_backend
 from areno.engine.layers.attention_backend.train import build_train_attention_backend
-from areno.engine.layers.linear import MergedColumnParallelLinear, RowParallelLinear, mark_tensor_parallel_parameter
+from areno.engine.layers.linear import (
+    MergedColumnParallelLinear,
+    RowParallelLinear,
+    batch_invariant_prefill_context,
+    mark_tensor_parallel_parameter,
+)
 from areno.engine.layers.mlp import GatedMLP
 from areno.engine.layers.norm import RMSNorm
 from areno.engine.layers.rotary import PartialRotaryEmbedding
@@ -46,6 +51,7 @@ from areno.engine.parallel.collectives import scatter_to_sequence_parallel_regio
 from areno.engine.parallel.context import get_tp_context
 from areno.engine.runtime.metadata import InferMeta, TrainMeta
 from areno.engine.runtime.recompute import checkpoint_layer
+from areno.engine.shared_prompt_kv import SharedPromptKVCapability
 from areno.models._shared.dynamo_wrappers import (
     _areno_depthwise_causal_conv1d_silu_decode_no_compile,
     _areno_depthwise_causal_conv1d_silu_no_compile,
@@ -456,9 +462,10 @@ class MiniCPMFullAttention(nn.Module):
         if self.k_cache.numel() == 0 or self.v_cache.numel() == 0:
             raise RuntimeError("MiniCPM full attention inference requires KV cache")
         if self.infer_backend is None:
-            # Lazy-build the flash-attn inference backend the first time we
-            # serve a request.
-            self.infer_backend = build_infer_attention_backend(self.attn_backend)
+            # Keep decode reductions stable as shared admission changes the batch size.
+            self.infer_backend = build_infer_attention_backend(
+                self.attn_backend, decode_num_splits=1 if get_tp_context().world_size == 1 else None
+            )
         return self.infer_backend(q, k, v, self.k_cache, self.v_cache, infer_meta)
 
     def set_kv_cache(self, k_cache: torch.Tensor, v_cache: torch.Tensor) -> None:
@@ -811,6 +818,8 @@ class MiniCPMV46ForCausalLM(nn.Module):
         self.layers = nn.ModuleList([MiniCPMDecoderLayer(config, i) for i in range(config.num_hidden_layers)])
         self.norm = RMSNorm(config.hidden_size, config.rms_norm_eps)
         self.lm_head = VocabParallelLMHead(config.hidden_size, config.vocab_size, dtype=config.dtype)
+        if config.tie_word_embeddings:
+            self.lm_head.weight = self.embed_tokens.weight
         if config.vision_config is not None:
             vision_config = dict(config.vision_config)
             self.vision_tower = MiniCPMV46VisionModel(vision_config, config.dtype)
@@ -924,7 +933,8 @@ class MiniCPMV46ForCausalLM(nn.Module):
         if use_sequence_parallel:
             # Split sequence dim across TP ranks before entering the SP region.
             hidden_states = scatter_to_sequence_parallel_region(hidden_states)
-        with sequence_parallel_region(use_sequence_parallel):
+        invariant_inference = infer_meta is not None and get_tp_context().world_size == 1
+        with sequence_parallel_region(use_sequence_parallel), batch_invariant_prefill_context(invariant_inference):
             for layer in self.layers:
                 hidden_states = checkpoint_layer(
                     layer,
@@ -936,7 +946,10 @@ class MiniCPMV46ForCausalLM(nn.Module):
                     infer_meta=infer_meta,
                 )
             hidden_states = self.norm(hidden_states)
-            logits_shard = self.lm_head(hidden_states)
+            lm_head_hidden_states = hidden_states
+            if infer_meta is not None and infer_meta.prefill_logits_indices is not None:
+                lm_head_hidden_states = hidden_states.index_select(1, infer_meta.prefill_logits_indices)
+            logits_shard = self.lm_head(lm_head_hidden_states)
         return CausalLMOutput(logits_shard=logits_shard, hidden_states=hidden_states)
 
     @torch._dynamo.disable
@@ -1080,6 +1093,29 @@ class MiniCPMV46ForCausalLM(nn.Module):
                 attn.set_state_cache(state, conv)
 
     @torch.no_grad()
+    def copy_kv_cache_page(self, source: int, destination: int, valid_tokens: int) -> None:
+        """Copy a prompt tail in each full-attention layer before a sibling writes."""
+
+        for layer in self.layers:
+            attention = layer.attention
+            if isinstance(attention, MiniCPMFullAttention):
+                attention.k_cache[destination, :valid_tokens].copy_(attention.k_cache[source, :valid_tokens])
+                attention.v_cache[destination, :valid_tokens].copy_(attention.v_cache[source, :valid_tokens])
+
+    @torch.no_grad()
+    def copy_recurrent_cache_slots(self, source: int, destinations: list[int]) -> None:
+        """Fork GDN and convolution state into independently writable sibling slots."""
+
+        if not destinations:
+            return
+        slots = torch.tensor(destinations, device=next(self.parameters()).device, dtype=torch.long)
+        for layer in self.layers:
+            attention = layer.attention
+            if isinstance(attention, MiniCPMGatedDeltaNet):
+                for cache in (attention.state_cache, attention.conv_cache):
+                    cache.index_copy_(0, slots, cache[source].unsqueeze(0).expand(len(destinations), *cache.shape[1:]))
+
+    @torch.no_grad()
     def prepare_infer_weights(self) -> None:
         # No fused inference weights to pre-stage (no MoE/expert tiles here).
         return None
@@ -1180,6 +1216,7 @@ class MiniCPMV46Adapter(ModelAdapter):
     """Model adapter binding HF MiniCPM-V-4.6 checkpoints to the areno runtime."""
 
     name = "minicpmv46"
+    shared_prompt_kv = SharedPromptKVCapability(allow_prompt_features=True)
 
     def match_hf_config(self, hf_config: dict[str, Any]) -> bool:
         return str(hf_config.get("model_type", "")).lower() == "minicpmv4_6"

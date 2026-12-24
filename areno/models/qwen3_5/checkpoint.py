@@ -230,15 +230,16 @@ def _load_embedding_norm_head(
 ) -> None:
     spec = _top_level_spec(prefix, model.config.checkpoint_lm_head_key)
     load_embedding_norm_head(model, index, spec, rank, world_size)
-    model.norm.weight.add_(1.0)
+    model.norm.weight.copy_((index.get_tensor(spec.norm_key).double() + 1.0).to(dtype=model.norm.weight.dtype))
 
 
 def _save_embedding_norm_head(tensors: dict[str, torch.Tensor | None], model: Qwen35ForCausalLM, prefix: str) -> None:
     spec = _top_level_spec(prefix, model.config.checkpoint_lm_head_key)
     _require_lm_head_shape(model, spec.lm_head_key)
     save_embedding_norm_head(tensors, model, spec)
+    # Preserve the FP32 scale exactly through the checkpoint's subtract/add-one transform.
     tensors[spec.norm_key] = rank0_tensor(
-        model.norm.weight if isinstance(tensors, PolicyTensorStore) else model.norm.weight - 1.0
+        model.norm.weight if isinstance(tensors, PolicyTensorStore) else model.norm.weight.double() - 1.0
     )
 
 
@@ -283,7 +284,7 @@ def _save_layer(tensors: dict[str, torch.Tensor | None], layer: Qwen35DecoderLay
     for spec in LAYER_NORM_SPECS:
         value = _attr_path(layer, spec.attr)
         tensors[spec.key.format(prefix=prefix)] = rank0_tensor(
-            value if isinstance(tensors, PolicyTensorStore) else value - 1.0
+            value if isinstance(tensors, PolicyTensorStore) else value.double() - 1.0
         )
     _save_mlp(tensors, layer, prefix)
 
@@ -761,10 +762,10 @@ def _save_full_attention(tensors: dict[str, torch.Tensor | None], attn: Qwen35Fu
     tensors[f"{prefix}.self_attn.o_proj.weight"] = gather_tensor_parallel_tensor(attn.o_proj.weight, dim=1)
     policy = isinstance(tensors, PolicyTensorStore)
     tensors[f"{prefix}.self_attn.q_norm.weight"] = rank0_tensor(
-        attn.q_norm.weight if policy else attn.q_norm.weight - 1.0
+        attn.q_norm.weight if policy else attn.q_norm.weight.double() - 1.0
     )
     tensors[f"{prefix}.self_attn.k_norm.weight"] = rank0_tensor(
-        attn.k_norm.weight if policy else attn.k_norm.weight - 1.0
+        attn.k_norm.weight if policy else attn.k_norm.weight.double() - 1.0
     )
 
 
@@ -796,10 +797,10 @@ def _save_full_attention_replicated_kv(
     tensors[f"{prefix}.self_attn.o_proj.weight"] = gather_tensor_parallel_tensor(attn.o_proj.weight, dim=1)
     policy = isinstance(tensors, PolicyTensorStore)
     tensors[f"{prefix}.self_attn.q_norm.weight"] = rank0_tensor(
-        attn.q_norm.weight if policy else attn.q_norm.weight - 1.0
+        attn.q_norm.weight if policy else attn.q_norm.weight.double() - 1.0
     )
     tensors[f"{prefix}.self_attn.k_norm.weight"] = rank0_tensor(
-        attn.k_norm.weight if policy else attn.k_norm.weight - 1.0
+        attn.k_norm.weight if policy else attn.k_norm.weight.double() - 1.0
     )
 
 

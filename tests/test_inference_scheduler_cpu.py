@@ -3,17 +3,24 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 import areno.engine.inference as inference_mod
 import areno.engine.worker as worker_mod
 from areno.engine.api import ArenoEngine, _merge_async_dp_rollouts
 from areno.engine.data import SamplingParams
-from areno.engine.data.rollout_state import InferenceBatchState
+from areno.engine.data.rollout_state import InferenceBatchState, _prompt_groups, estimate_shared_kv_blocks
 from areno.engine.inference import InferCacheSpec, InferenceManager
 from areno.engine.protocol import Command, Op, RolloutPayload
 from areno.engine.runtime.rollout import _build_rollout_from_rows
 from tests.helpers import PatchedContext
+
+
+def test_cancel_stop_token_normalizes_eos_ids():
+    for eos_token_id, expected in ((None, 0), ((), 0), (7, 7), ((7, 8), 7)):
+        assert inference_mod._cancel_stop_token([], eos_token_id) == expected
+        assert inference_mod._cancel_stop_token([9, 10], eos_token_id) == 9
 
 
 class _FakeInferenceManager(InferenceManager):
@@ -227,7 +234,8 @@ def test_chunked_prefill_runs_intermediate_chunks_without_sampling():
     assert state.finish_reason == ["length"]
 
 
-def test_cached_generation_reprefills_at_model_declared_cache_boundary():
+@pytest.mark.parametrize("shared", [False, True])
+def test_cached_generation_reprefills_at_model_declared_cache_boundary(shared):
     """The generic scheduler replaces a stale cache with a full prefill before decode."""
 
     class RePrefillManager(_FakeInferenceManager):
@@ -237,19 +245,26 @@ def test_cached_generation_reprefills_at_model_declared_cache_boundary():
 
         def _infer_next_token_tensor(self, payload):
             if int(payload.input_ids.numel()) == 33:
+                # A packed rebuild must never scatter two tokens to the same
+                # shared KV address. All siblings refresh before decode resumes.
+                coordinates = list(
+                    zip(payload.raw["cache_block_ids"].tolist(), payload.raw["cache_block_offsets"].tolist())
+                )
+                assert len(set(coordinates)) == len(coordinates)
                 self.reprefill_payload = payload
             return super()._infer_next_token_tensor(payload)
 
     manager = RePrefillManager()
     manager.worker.model = SimpleNamespace(cache_reprefill_required=lambda lengths: lengths.eq(32))
     state = InferenceBatchState(
-        prompts=[list(range(32))],
+        prompts=[list(range(32))] * (2 if shared else 1),
         max_new_tokens=2,
-        max_running_seqs=1,
+        max_running_seqs=2 if shared else 1,
         max_cache_len=40,
         max_prefill_tokens=64,
         kv_block_size=8,
-        num_cache_blocks=5,
+        num_cache_blocks=6 if shared else 5,
+        share_prompt_kv=shared,
     )
     ctx = SimpleNamespace(is_rank0=True, dp_rank=0, dp_size=1)
 
@@ -258,13 +273,14 @@ def test_cached_generation_reprefills_at_model_declared_cache_boundary():
             state,
             SamplingParams(),
             eos_token_id=None,
-            prompt_indices=[0],
+            prompt_indices=list(range(2 if shared else 1)),
         )
 
-    assert state.generated == [[1, 1]]
+    assert state.generated == [[1, 1]] * (2 if shared else 1)
     assert manager.reprefill_payload is not None
     assert manager.reprefill_payload.input_ids.tolist() == [*range(32), 1]
-    assert manager.ops == [("sample_prefill", 1), ("sample_prefill", 1)]
+    assert manager.ops == [("sample_prefill", 2 if shared else 1), *[("sample_prefill", 1)] * (2 if shared else 1)]
+    assert all(count == 0 for count in state._block_refcounts)
 
 
 def test_prefill_reserves_prompt_blocks_without_max_new_token_overreservation():
@@ -287,6 +303,399 @@ def test_prefill_reserves_prompt_blocks_without_max_new_token_overreservation():
     assert state._free_blocks == [1]
     state.ensure_decode_blocks([0], [4])
     assert state._seq_to_blocks == {0: [0, 1]}
+
+
+def test_shared_prompt_prefill_fans_out_rows_and_releases_referenced_pages():
+    copied_pages = []
+    prefill_inputs = []
+
+    class SharedInferenceManager(_FakeInferenceManager):
+        def __init__(self):
+            super().__init__()
+            self.worker.model = SimpleNamespace(
+                copy_kv_cache_page=lambda source, destination, valid_tokens: copied_pages.append(
+                    (source, destination, valid_tokens)
+                )
+            )
+
+        def _infer_next_token_tensor(self, payload):
+            prefill_inputs.append(payload.input_ids.tolist())
+            count = int(payload.sample_indices.numel())
+            assert count == 2
+            return torch.tensor([10, 11]), torch.tensor([-0.1, -0.2])
+
+    manager = SharedInferenceManager()
+    prompt = [10, 11, 12, 13, 14]
+    state = InferenceBatchState(
+        prompts=[prompt, prompt.copy()],
+        max_new_tokens=3,
+        max_running_seqs=2,
+        max_cache_len=8,
+        max_prefill_tokens=10,
+        kv_block_size=4,
+        num_cache_blocks=3,
+        share_prompt_kv=True,
+    )
+    ctx = SimpleNamespace(is_rank0=True, dp_rank=0, dp_size=1)
+
+    with PatchedContext(inference_mod, get_tp_context=lambda: ctx, broadcast_object=lambda value, src=0: value):
+        manager._generate_rollout_tokens_no_sync(
+            state,
+            SamplingParams(),
+            eos_token_id=None,
+            prompt_indices=[0, 1],
+        )
+
+    assert prefill_inputs == [prompt]
+    assert state.generated == [[10, 11, 12], [11, 12, 13]]
+    torch.testing.assert_close(torch.tensor(state.logprobs), torch.tensor([[-0.1, -1.0, -2.0], [-0.2, -1.0, -2.0]]))
+    assert copied_pages == [(1, 2, 1)]
+    assert state.metrics["prefill_scheduled_tokens"] == 5.0
+    assert state.metrics["prefill_attention_tokens"] == 5.0
+    assert state.metrics["shared_prompt_groups"] == 1.0
+    assert state.metrics["shared_prompt_tokens_avoided"] == 5.0
+    assert state.metrics["kv_prompt_full_peak_pages"] == 1.0
+    assert state.metrics["kv_prompt_tail_peak_pages"] == 2.0
+    assert state._live_blocks_by_kind == {"prompt_full": 0, "prompt_tail": 0, "response": 0}
+    assert state._seq_to_blocks == {}
+    assert state._block_refcounts == [0, 0, 0]
+    assert sorted(state._free_blocks) == [0, 1, 2]
+
+
+def test_policy_sync_invalidates_shared_kv_before_loading_weights():
+    calls = []
+    worker = object.__new__(worker_mod.ArenoWorker)
+    worker._actor_on_device = True
+    worker._decode_graphs = {1: object()}
+    worker._decode_graph_skipped_buckets = {2}
+    worker._decode_graph_init_attempted = True
+    worker._infer_cache_spec = (1, 2, 3, 4, 5)
+    worker.device = torch.device("cpu")
+    worker.model = SimpleNamespace(
+        clear_infer_weights=lambda: calls.append("clear_infer_weights"),
+        clear_kv_caches=lambda: calls.append("clear_kv_caches"),
+        onload_train_weights=lambda device: calls.append(("onload_train_weights", device)),
+    )
+
+    worker._prepare_policy_receive()
+
+    assert calls == ["clear_infer_weights", "clear_kv_caches", ("onload_train_weights", torch.device("cpu"))]
+    assert worker._infer_cache_spec is None
+    assert worker._decode_graphs == {}
+    assert worker._decode_graph_skipped_buckets == set()
+
+
+def test_compact_shared_attention_writes_prompt_pages_once(monkeypatch):
+    import areno.engine.layers.attention_backend.infer as attention_mod
+    from areno.engine.data.rollout_state import payload_to_infer_meta
+
+    prompts = [[1, 2, 3, 4, 5], [1, 2, 3, 4, 5]]
+    state = InferenceBatchState(
+        prompts,
+        max_new_tokens=3,
+        max_running_seqs=2,
+        max_cache_len=8,
+        max_prefill_tokens=10,
+        kv_block_size=4,
+        num_cache_blocks=3,
+        share_prompt_kv=True,
+    )
+    payload = state.build_prefill_payload()
+    meta = payload_to_infer_meta(payload, torch.device("cpu"))
+    calls = []
+
+    def native_attention(q, k, v, cu_seqlens, **kwargs):
+        del k, v, kwargs
+        calls.append((q.shape[0], cu_seqlens.tolist()))
+        return q * 2
+
+    monkeypatch.setattr(attention_mod, "use_native_attention", lambda *args, **kwargs: True)
+    monkeypatch.setattr(attention_mod, "areno_varlen_causal_attention", native_attention)
+    backend = attention_mod.FlashAttnInferBackend("native")
+    q = torch.tensor(prompts[0], dtype=torch.float32).reshape(1, 5, 1, 1)
+    k_cache = torch.full((3, 4, 1, 1), -1.0)
+    v_cache = torch.full_like(k_cache, -1.0)
+
+    result = backend(q, q + 1, q + 2, k_cache, v_cache, meta)
+
+    assert payload["input_ids"].tolist() == prompts[0]
+    assert payload["sample_indices"].tolist() == [4, 4]
+    assert payload["prefill_logits_indices"].tolist() == [4]
+    assert payload["sample_logits_indices"].tolist() == [0, 0]
+    assert payload["batch_invariant_prefill"] is True
+    assert calls == [(5, [0, 5])]
+    torch.testing.assert_close(result, q * 2)
+    torch.testing.assert_close(k_cache[:2].flatten()[:5], torch.tensor([2.0, 3.0, 4.0, 5.0, 6.0]))
+    assert torch.all(k_cache[2] == -1)
+    assert torch.all(v_cache[2] == -1)
+
+
+def test_compact_shared_prefill_metadata_preserves_mixed_prompt_group_layout():
+    from areno.engine.data.rollout_state import payload_to_infer_meta
+
+    prompts = [[99, 98], [1, 2, 3, 4, 5], [1, 2, 3, 4, 5], [66], [7, 8, 9], [7, 8, 9], [7, 8, 9]]
+    state = InferenceBatchState(
+        prompts,
+        max_new_tokens=2,
+        max_running_seqs=7,
+        max_cache_len=8,
+        max_prefill_tokens=22,
+        kv_block_size=4,
+        num_cache_blocks=20,
+        share_prompt_kv=True,
+    )
+    payload = state.build_prefill_payload()
+    meta = payload_to_infer_meta(payload, torch.device("cpu"))
+    compact_tokens = torch.tensor([99, 98, 1, 2, 3, 4, 5, 66, 7, 8, 9])
+
+    assert payload["prefill_seq_ids"] == [0, 1, 3, 4]
+    assert payload["prefill_seq_groups"] == [[0], [1, 2], [3], [4, 5, 6]]
+    assert payload["batch_invariant_prefill"] is True
+    assert meta.cu_seqlens.tolist() == [0, 2, 7, 8, 11]
+    assert meta.sample_indices.tolist() == [1, 6, 6, 7, 10, 10, 10]
+    assert payload["position_ids"].tolist() == [0, 1, 0, 1, 2, 3, 4, 0, 0, 1, 2]
+    assert meta.prefill_logits_indices.tolist() == [1, 6, 7, 10]
+    assert payload["sample_logits_indices"].tolist() == [0, 1, 1, 2, 3, 3, 3]
+    assert meta.cache_block_ids.numel() == meta.cache_block_offsets.numel() == 11
+    torch.testing.assert_close(payload["input_ids"], compact_tokens)
+
+
+def test_compact_shared_prefill_copies_captured_routes_to_each_sample():
+    prompts = [[10, 11, 12], [10, 11, 12], [20, 21]]
+    state = InferenceBatchState(
+        prompts,
+        max_new_tokens=2,
+        max_running_seqs=3,
+        max_cache_len=8,
+        max_prefill_tokens=8,
+        kv_block_size=4,
+        num_cache_blocks=5,
+        share_prompt_kv=True,
+    )
+    payload = state.build_prefill_payload()
+
+    state.record_prefill_routing(payload, torch.arange(5, dtype=torch.int16).view(5, 1, 1))
+
+    torch.testing.assert_close(state.routing_buffer[0, :3, 0, 0], torch.tensor([0, 1, 2], dtype=torch.int16))
+    torch.testing.assert_close(state.routing_buffer[1, :3, 0, 0], torch.tensor([0, 1, 2], dtype=torch.int16))
+    torch.testing.assert_close(state.routing_buffer[2, :2, 0, 0], torch.tensor([3, 4], dtype=torch.int16))
+
+
+def test_cancelled_shared_prompt_rows_release_all_kv_references():
+    manager = _FakeInferenceManager()
+    prompt = [10, 11, 12, 13, 14]
+    state = InferenceBatchState(
+        prompts=[prompt, prompt.copy()],
+        max_new_tokens=3,
+        max_running_seqs=2,
+        max_cache_len=8,
+        max_prefill_tokens=10,
+        kv_block_size=4,
+        num_cache_blocks=3,
+        share_prompt_kv=True,
+    )
+    ctx = SimpleNamespace(is_rank0=True, dp_rank=0, dp_size=1)
+
+    with PatchedContext(inference_mod, get_tp_context=lambda: ctx, broadcast_object=lambda value, src=0: value):
+        manager._generate_rollout_tokens_no_sync(
+            state,
+            SamplingParams(),
+            eos_token_id=None,
+            cancel_flags=torch.tensor([True, True]),
+            cancel_indices=[0, 1],
+            prompt_indices=[0, 1],
+        )
+
+    assert state.generated == [[0], [0]]
+    assert state._seq_to_blocks == {}
+    assert state._block_refcounts == [0, 0, 0]
+    assert sorted(state._free_blocks) == [0, 1, 2]
+
+
+def test_shared_kv_capacity_falls_back_for_groups_larger_than_active_limit():
+    prompts = [[1, 2, 3, 4, 5] for _ in range(4)]
+
+    assert (
+        estimate_shared_kv_blocks(
+            prompts,
+            max_new_tokens=3,
+            max_running_seqs=2,
+            kv_block_size=4,
+        )
+        == 4
+    )
+
+
+def test_shared_kv_capacity_handles_siblings_finishing_before_next_group():
+    prompts = [[1, 2, 3, 4, 5] for _ in range(4)] + [[6, 7, 8, 9, 10] for _ in range(3)]
+    num_blocks = estimate_shared_kv_blocks(prompts, max_new_tokens=3, max_running_seqs=4, kv_block_size=4)
+    state = InferenceBatchState(
+        prompts=prompts,
+        max_new_tokens=3,
+        max_running_seqs=4,
+        max_cache_len=8,
+        max_prefill_tokens=20,
+        kv_block_size=4,
+        num_cache_blocks=num_blocks,
+        share_prompt_kv=True,
+    )
+
+    state.build_prefill_payload()
+    state.ensure_decode_blocks([0, 1, 2, 3], [5, 5, 5, 5])
+    for row in (0, 1, 2):
+        state.release_sequence(row)
+    state.build_prefill_payload()
+    state.ensure_decode_blocks([3, 4, 5, 6], [6, 5, 5, 5])
+
+    assert num_blocks == 6
+    assert len(state._free_blocks) == 0
+    for row in (3, 4, 5, 6):
+        state.release_sequence(row)
+    assert sorted(state._free_blocks) == list(range(num_blocks))
+
+
+def test_shared_tail_copy_on_write_handles_block_boundaries():
+    for prompt_len in (3, 4, 5):
+        prompts = [list(range(prompt_len)), list(range(prompt_len))]
+        block_size = 4
+        num_blocks = estimate_shared_kv_blocks(
+            prompts,
+            max_new_tokens=2,
+            max_running_seqs=2,
+            kv_block_size=block_size,
+        )
+        state = InferenceBatchState(
+            prompts=prompts,
+            max_new_tokens=2,
+            max_running_seqs=2,
+            max_cache_len=prompt_len + 2,
+            max_prefill_tokens=prompt_len * 2,
+            kv_block_size=block_size,
+            num_cache_blocks=num_blocks,
+            share_prompt_kv=True,
+        )
+
+        state.build_prefill_payload()
+        copy_ops = state.ensure_decode_blocks([0, 1], [prompt_len, prompt_len])
+
+        if prompt_len % block_size:
+            assert len(copy_ops) == 1
+            assert copy_ops[0][2] == prompt_len % block_size
+            assert state._seq_to_blocks[0] != state._seq_to_blocks[1]
+        else:
+            assert copy_ops == []
+            assert state._seq_to_blocks[0][:-1] == state._seq_to_blocks[1][:-1]
+            assert state._seq_to_blocks[0][-1] != state._seq_to_blocks[1][-1]
+
+        state.release_sequence(0)
+        state.release_sequence(1)
+        assert all(refcount == 0 for refcount in state._block_refcounts)
+
+
+def test_qwen3_cache_page_copy_preserves_only_valid_tail_tokens():
+    from areno.models.qwen3.model import Qwen3ForCausalLM
+
+    layers = []
+    for _ in range(2):
+        layers.append(
+            SimpleNamespace(
+                self_attn=SimpleNamespace(
+                    k_cache=torch.full((3, 4, 2), -1.0),
+                    v_cache=torch.full((3, 4, 2), -2.0),
+                )
+            )
+        )
+    for layer_index, layer in enumerate(layers):
+        layer.self_attn.k_cache[1, :2].fill_(float(layer_index + 1))
+        layer.self_attn.v_cache[1, :2].fill_(float(layer_index + 3))
+    model = SimpleNamespace(layers=layers)
+
+    Qwen3ForCausalLM.copy_kv_cache_page(model, 1, 2, 2)
+
+    for layer_index, layer in enumerate(layers):
+        assert torch.equal(layer.self_attn.k_cache[2, :2], torch.full((2, 2), float(layer_index + 1)))
+        assert torch.equal(layer.self_attn.v_cache[2, :2], torch.full((2, 2), float(layer_index + 3)))
+        assert torch.all(layer.self_attn.k_cache[2, 2:] == -1.0)
+        assert torch.all(layer.self_attn.v_cache[2, 2:] == -2.0)
+
+
+def test_qwen35_cache_page_copy_skips_recurrent_layers():
+    from areno.models.qwen3_5.model import Qwen35ForCausalLM
+
+    full_layer = SimpleNamespace(
+        attention=SimpleNamespace(
+            k_cache=torch.full((3, 4, 2), -1.0),
+            v_cache=torch.full((3, 4, 2), -2.0),
+        )
+    )
+    recurrent_layer = SimpleNamespace(
+        attention=SimpleNamespace(
+            state_cache=torch.zeros(3, 2, 2, 2),
+            conv_cache=torch.zeros(3, 4, 3),
+        )
+    )
+    full_layer.attention.k_cache[1, :2].fill_(3.0)
+    full_layer.attention.v_cache[1, :2].fill_(4.0)
+    model = SimpleNamespace(layers=[full_layer, recurrent_layer])
+
+    Qwen35ForCausalLM.copy_kv_cache_page(model, 1, 2, 2)
+
+    assert torch.equal(full_layer.attention.k_cache[2, :2], torch.full((2, 2), 3.0))
+    assert torch.equal(full_layer.attention.v_cache[2, :2], torch.full((2, 2), 4.0))
+    assert torch.all(full_layer.attention.k_cache[2, 2:] == -1.0)
+    assert torch.all(full_layer.attention.v_cache[2, 2:] == -2.0)
+    assert torch.all(recurrent_layer.attention.state_cache == 0)
+
+
+def test_qwen35_recurrent_state_copy_is_independent_per_sibling():
+    from areno.models.qwen3_5.model import Qwen35ForCausalLM
+
+    state_cache = torch.zeros(5, 2, 2, 2)
+    conv_cache = torch.zeros(5, 4, 3, dtype=torch.bfloat16)
+    state_cache[3].fill_(1.0)
+    conv_cache[3].fill_(2.0)
+    model = SimpleNamespace(
+        layers=[SimpleNamespace(attention=SimpleNamespace(state_cache=state_cache, conv_cache=conv_cache))]
+    )
+
+    Qwen35ForCausalLM.copy_recurrent_cache_slots(model, 3, [])
+    assert torch.count_nonzero(state_cache).item() == state_cache[3].numel()
+    assert torch.count_nonzero(conv_cache).item() == conv_cache[3].numel()
+    Qwen35ForCausalLM.copy_recurrent_cache_slots(model, 3, [4, 1])
+    state_cache[3].fill_(9.0)
+    conv_cache[3].fill_(9.0)
+
+    assert torch.all(state_cache[1] == 1.0)
+    assert torch.all(state_cache[4] == 1.0)
+    assert torch.all(conv_cache[1] == 2.0)
+    assert torch.all(conv_cache[4] == 2.0)
+    assert torch.all(state_cache[[0, 2]] == 0)
+    assert torch.all(conv_cache[[0, 2]] == 0)
+
+
+def test_shared_prefill_copies_recurrent_state_to_each_sibling_slot():
+    calls = []
+
+    class ModelStub:
+        def copy_recurrent_cache_slots(self, source, destinations):
+            calls.append((source, destinations))
+
+    manager = _FakeInferenceManager()
+    manager.worker.model = ModelStub()
+    state = InferenceBatchState(
+        prompts=[[10, 11], [10, 11]],
+        max_new_tokens=1,
+        max_running_seqs=2,
+        max_cache_len=4,
+        kv_block_size=4,
+        num_cache_blocks=2,
+        share_prompt_kv=True,
+    )
+    raw = state.build_prefill_payload()
+    assert raw is not None
+    manager._copy_shared_recurrent_states(state, SimpleNamespace(raw=raw))
+
+    assert calls == [(0, [1])]
 
 
 def test_finished_row_resets_and_reuses_recurrent_slot():
@@ -371,7 +780,13 @@ def test_async_single_request_payload_uses_configured_local_capacity():
     cluster = ClusterStub()
     engine = object.__new__(ArenoEngine)
     engine.cluster = cluster
-    engine.config = SimpleNamespace(tp_size=1, dp_size=2, runtime=SimpleNamespace(kv_block_size=16))
+    engine.config = SimpleNamespace(
+        model=SimpleNamespace(model_type="qwen3", dtype=torch.bfloat16),
+        tp_size=1,
+        dp_size=2,
+        runtime=SimpleNamespace(device_type="cpu", kv_block_size=16),
+        lora=None,
+    )
 
     result = asyncio.run(
         engine._generate_rollout_async_once(
@@ -412,7 +827,13 @@ def test_async_rollout_submits_rows_beyond_running_capacity_as_worker_pending():
     cluster = ClusterStub()
     engine = object.__new__(ArenoEngine)
     engine.cluster = cluster
-    engine.config = SimpleNamespace(tp_size=1, dp_size=1, runtime=SimpleNamespace(kv_block_size=16))
+    engine.config = SimpleNamespace(
+        model=SimpleNamespace(model_type="qwen3", dtype=torch.bfloat16),
+        tp_size=1,
+        dp_size=1,
+        runtime=SimpleNamespace(device_type="cpu", kv_block_size=16),
+        lora=None,
+    )
 
     result = asyncio.run(
         engine._generate_rollout_async_once(
@@ -454,7 +875,13 @@ def test_blocking_rollout_submits_rows_beyond_running_capacity_as_worker_pending
     cluster = ClusterStub()
     engine = object.__new__(ArenoEngine)
     engine.cluster = cluster
-    engine.config = SimpleNamespace(tp_size=1, dp_size=1, runtime=SimpleNamespace(kv_block_size=16))
+    engine.config = SimpleNamespace(
+        model=SimpleNamespace(model_type="qwen3", dtype=torch.bfloat16),
+        tp_size=1,
+        dp_size=1,
+        runtime=SimpleNamespace(device_type="cpu", kv_block_size=16),
+        lora=None,
+    )
 
     result = engine.generate_rollout(
         [[1], [2], [3], [4]],
@@ -468,6 +895,111 @@ def test_blocking_rollout_submits_rows_beyond_running_capacity_as_worker_pending
     assert cluster.payloads[0].prompts_by_dp == [[[1], [2], [3], [4]]]
     assert cluster.payloads[0].max_running_seqs == 2
     assert result.response_ids == [[11], [12], [13], [14]]
+
+
+@pytest.mark.parametrize(
+    "model_type", ["qwen3", "qwen3_5", "qwen3_5_vl", "llama", "olmo2", "gemma4", "phi4mm", "minicpmv46"]
+)
+def test_blocking_rollout_enables_shared_kv_only_for_supported_inputs(monkeypatch, model_type):
+    class ClusterStub:
+        def __init__(self):
+            self.payloads = []
+
+        def call(self, op, payload):
+            self.payloads.append(payload)
+            assert op is Op.INFER_ROLLOUT
+            prompts = payload.prompts_by_dp[0]
+            return [
+                _build_rollout_from_rows(
+                    prompts,
+                    [[prompt[0] + 10] for prompt in prompts],
+                    ["stop"] * len(prompts),
+                    [torch.tensor([-0.1], dtype=torch.float32) for _ in prompts],
+                    metrics=None,
+                )
+            ]
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.delenv("ARENO_SHARE_PROMPT_KV", raising=False)
+    cluster = ClusterStub()
+    engine = object.__new__(ArenoEngine)
+    engine.cluster = cluster
+    engine.config = SimpleNamespace(
+        model=SimpleNamespace(model_type=model_type, dtype=torch.bfloat16),
+        tp_size=1,
+        dp_size=1,
+        runtime=SimpleNamespace(device_type="cuda", kv_block_size=4),
+        lora=None,
+    )
+    prompts = [[1, 2, 3, 4, 5], [1, 2, 3, 4, 5]]
+
+    engine.generate_rollout(
+        prompts,
+        max_new_tokens=3,
+        max_running_prompts=2,
+        sampling_params=SamplingParams(),
+    )
+    monkeypatch.setenv("ARENO_SHARE_PROMPT_KV", "1")
+    engine.generate_rollout(
+        prompts,
+        max_new_tokens=3,
+        max_running_prompts=2,
+        sampling_params=SamplingParams(),
+    )
+    engine.generate_rollout(
+        prompts,
+        max_new_tokens=3,
+        max_running_prompts=1,
+        sampling_params=SamplingParams(),
+    )
+    engine.generate_rollout(
+        prompts,
+        max_new_tokens=3,
+        max_running_prompts=2,
+        sampling_params=SamplingParams(),
+        prompt_features=[None, {"pixel_values": [1]}],
+    )
+
+    assert [payload.share_prompt_kv for payload in cluster.payloads] == [False, True, False, False]
+    assert [payload.num_blocks for payload in cluster.payloads] == [4, 3, 2, 4]
+
+
+@pytest.mark.parametrize("model_type", ["qwen3_moe", "qwen3_5_vl_moe", "bailing"])
+def test_shared_prompt_kv_leaves_other_model_families_independent(monkeypatch, model_type):
+    monkeypatch.setenv("ARENO_SHARE_PROMPT_KV", "1")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    engine = object.__new__(ArenoEngine)
+    engine.config = SimpleNamespace(
+        model=SimpleNamespace(model_type=model_type, dtype=torch.bfloat16),
+        runtime=SimpleNamespace(device_type="cuda"),
+        tp_size=1,
+        dp_size=1,
+        lora=None,
+    )
+
+    assert not engine._can_share_prompt_kv([[1, 2], [1, 2]], None, max_prefill_tokens=4, max_running_seqs=2)
+
+
+def test_worker_shared_rollout_returns_complete_metrics_without_refill():
+    for field in ("share_prompt_kv", "collect_metrics"):
+        command = _rollout_command(1, [[1], [1]], target=2)
+        setattr(command.payload, field, True)
+        worker = object.__new__(worker_mod.ArenoWorker)
+        output = _build_rollout_from_rows(
+            [[1], [1]],
+            [[10], [11]],
+            ["length", "length"],
+            [torch.tensor([-0.1]), torch.tensor([-0.2])],
+            metrics={"prefill_scheduled_tokens": 1.0},
+        )
+        worker.infer_rollout = lambda payload: output
+
+        result = worker.run_rollout_command(command)
+
+        assert result == [(1, output)]
+        assert not worker_mod._rollout_payloads_compatible(
+            _rollout_command(2, [[2]], target=2).payload, command.payload
+        )
 
 
 def test_async_single_prompt_requests_round_robin_across_dp_ranks():
@@ -495,7 +1027,13 @@ def test_async_single_prompt_requests_round_robin_across_dp_ranks():
     cluster = ClusterStub()
     engine = object.__new__(ArenoEngine)
     engine.cluster = cluster
-    engine.config = SimpleNamespace(tp_size=1, dp_size=4, runtime=SimpleNamespace(kv_block_size=16))
+    engine.config = SimpleNamespace(
+        model=SimpleNamespace(model_type="qwen3", dtype=torch.bfloat16),
+        tp_size=1,
+        dp_size=4,
+        runtime=SimpleNamespace(device_type="cpu", kv_block_size=16),
+        lora=None,
+    )
 
     async def run_requests():
         return [
@@ -966,3 +1504,86 @@ def _rollout_command(request_id: int, prompts: list[list[int]], *, target: int, 
         block_size=4,
     )
     return Command(op=Op.INFER_ROLLOUT, payload=payload, request_id=request_id)
+
+
+@pytest.mark.parametrize("media_key", ["pixel_values", "pixel_values_videos"])
+def test_shared_multimodal_prompt_groups_use_content_positions_and_order(media_key):
+    prompt = [10, 99, 99, 11]
+    media = torch.arange(8, dtype=torch.bfloat16).view(2, 4)
+    positions = torch.arange(4).expand(3, -1).clone()
+    features = {media_key: media, "image_token_id": 99, "mrope_position_ids": positions}
+    same = {key: value.clone() if isinstance(value, torch.Tensor) else value for key, value in features.items()}
+    changed = dict(same, **{media_key: media.flip(0)})
+    moved = dict(same, mrope_position_ids=positions + 1)
+    prompts = [prompt] * 5
+    rows = [features, same, changed, moved, None]
+
+    groups = _prompt_groups(prompts, share_prompt_kv=True, max_running_seqs=5, prompt_features=rows)
+
+    assert groups == [[0, 1], [2], [3], [4]]
+    assert (
+        estimate_shared_kv_blocks(prompts, max_new_tokens=2, max_running_seqs=5, kv_block_size=4, prompt_features=rows)
+        == 9
+    )
+    state = InferenceBatchState(
+        prompts, 2, max_prefill_tokens=20, kv_block_size=4, prompt_features=rows, share_prompt_kv=True
+    )
+    raw = state.build_prefill_payload()
+    assert raw["prefill_seq_groups"] == groups
+    assert raw["input_ids"].numel() == 16
+    assert state._seq_to_blocks[0] == state._seq_to_blocks[1]
+    assert state._seq_to_blocks[0] != state._seq_to_blocks[2]
+    assert raw["features"]["mrope_position_ids"].shape == (3, 16)
+    for row in range(5):
+        state.release_sequence(row)
+    assert not any(state._block_refcounts)
+    assert sorted(state._free_recurrent_slots) == list(range(5))
+
+
+@pytest.mark.parametrize("model_type", ["qwen3_5_vl", "gemma4", "minicpmv46", "phi4mm"])
+def test_multimodal_engine_shares_equal_media_and_sizes_distinct_media_independently(monkeypatch, model_type):
+    monkeypatch.setenv("ARENO_SHARE_PROMPT_KV", "1")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    engine = object.__new__(ArenoEngine)
+    engine.config = SimpleNamespace(
+        model=SimpleNamespace(model_type=model_type, dtype=torch.bfloat16),
+        runtime=SimpleNamespace(device_type="cuda"),
+        tp_size=1,
+        dp_size=1,
+        lora=None,
+    )
+    prompts = [[1, 99, 2]] * 2
+    features = [{"pixel_values": torch.ones(2, 4)}, {"pixel_values": torch.ones(2, 4)}]
+    assert engine._can_share_prompt_kv(prompts, features, max_prefill_tokens=6, max_running_seqs=2)
+    features[1]["pixel_values"].zero_()
+    assert not engine._can_share_prompt_kv(prompts, features, max_prefill_tokens=6, max_running_seqs=2)
+    features[1] = {"unsupported": object()}
+    assert not engine._can_share_prompt_kv(prompts, features, max_prefill_tokens=6, max_running_seqs=2)
+
+
+def test_qwen35_shared_prefill_projects_only_prompt_end_logits():
+    from areno.engine.layers import linear as linear_module
+    from areno.engine.runtime.metadata import InferMeta
+    from areno.models.qwen3_5.model import Qwen35ForCausalLM
+
+    model = Qwen35ForCausalLM.__new__(Qwen35ForCausalLM)
+    torch.nn.Module.__init__(model)
+    model.config = SimpleNamespace(model_type="qwen3_5")
+    model.layers = torch.nn.ModuleList()
+    model.norm = torch.nn.Identity()
+    model.lm_head = torch.nn.Linear(4, 8, bias=False)
+    contexts = []
+    model.lm_head.register_forward_pre_hook(lambda *_: contexts.append(linear_module._BATCH_INVARIANT_PREFILL.get()))
+    hidden = torch.arange(24, dtype=torch.float32).view(1, 6, 4)
+    independent = model.forward_from_embeddings(hidden)
+    model.forward_from_embeddings(hidden, infer_meta=InferMeta(mode="prefill"))
+    shared = model.forward_from_embeddings(
+        hidden, infer_meta=InferMeta(mode="prefill", prefill_logits_indices=torch.tensor([2, 5]))
+    )
+
+    assert shared.logits_shard.shape == (1, 2, 8)
+    torch.testing.assert_close(shared.logits_shard, independent.logits_shard[:, [2, 5]])
+    assert torch.equal(shared.hidden_states, hidden)
+    model.forward_from_embeddings(hidden, infer_meta=InferMeta(mode="decode"))
+    assert contexts == [False, True, True, False]
+    assert not linear_module._BATCH_INVARIANT_PREFILL.get()
