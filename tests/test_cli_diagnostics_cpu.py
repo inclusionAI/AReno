@@ -7,6 +7,7 @@ import tempfile
 import types
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from click.testing import CliRunner
@@ -367,6 +368,48 @@ class CliDiagnosticsTest(unittest.TestCase):
         self.assertIn("OK   CUDA_HOME", verbose.output)
         self.assertIn("not required for runtime", verbose.output)
         self.assertIn("OK   nvcc", verbose.output)
+
+    def test_installer_checks_flash_import_only_when_requested(self):
+        # Feed the real CLI output to the installer without requiring a CUDA host.
+        verify = r"""
+source scripts/lib/common.sh
+areno::install::init_state
+ARENO_INSTALL_FLASH=$1
+compact=$2
+verbose=$3
+areno::install::pip() { [[ "$1" == check ]]; }
+check_python() {
+    case "$*" in
+        "-m areno.cli.main check") printf '%s' "$compact" ;;
+        "-m areno.cli.main check --verbose") printf '%s' "$verbose" ;;
+        *) return 2 ;;
+    esac
+}
+ARENO_INSTALL_PYTHON_BIN=check_python
+areno::install::verify
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            report = _ready_report(tmp)
+            for installed in (True, False):
+                report["dependencies"]["flash_attn"]["imported"] = installed
+                with patch.object(diagnostics, "collect_env", return_value=report):
+                    compact = CliRunner().invoke(main, ["check"])
+                    verbose = CliRunner().invoke(main, ["check", "--verbose"])
+                for requested in (True, False):
+                    with self.subTest(installed=installed, requested=requested):
+                        result = subprocess.run(
+                            ["bash", "-ec", verify, "verify", str(requested).lower(), compact.output, verbose.output],
+                            cwd=Path(__file__).resolve().parents[1],
+                            capture_output=True,
+                            text=True,
+                        )
+                        if requested and not installed:
+                            self.assertEqual(result.returncode, 1)
+                            self.assertIn("Explicitly requested FlashAttention", result.stderr)
+                        else:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                        if not requested:
+                            self.assertIn("AReno ready |", result.stdout)
 
     def test_check_reports_build_ext_disabled_runtime_failure(self):
         with tempfile.TemporaryDirectory() as tmp:

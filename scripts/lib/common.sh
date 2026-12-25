@@ -760,13 +760,18 @@ areno::install::build() {
 # Build-only skips device checks. Neither mode claims model/tensor execution coverage.
 areno::install::verify() {
   local check_output
+  local check_cmd=("${ARENO_INSTALL_PYTHON_BIN}" -m areno.cli.main check)
+  if ${ARENO_INSTALL_FLASH}; then
+    # Only the verbose report includes the optional flash_attn import result.
+    check_cmd+=(--verbose)
+  fi
   areno::install::pip check
   if ! ${ARENO_INSTALL_BUILD_ONLY}; then
     if ${ARENO_INSTALL_DRY_RUN}; then
-      areno::install::run "${ARENO_INSTALL_PYTHON_BIN}" -m areno.cli.main check
+      areno::install::run "${check_cmd[@]}"
     else
       # Use the existing public CLI. No installer-specific Python probes.
-      if check_output="$("${ARENO_INSTALL_PYTHON_BIN}" -m areno.cli.main check 2>&1)"; then
+      if check_output="$("${check_cmd[@]}" 2>&1)"; then
         areno::log::info "${check_output}"
       else
         areno::log::error "${check_output}"

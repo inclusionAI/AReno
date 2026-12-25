@@ -227,6 +227,7 @@ def test_sdist_includes_native_build_inputs(tmp_path):
     for name in ("setup.py", "pyproject.toml", "README.md", "LICENSE", "MANIFEST.in"):
         shutil.copy2(ROOT / name, tmp_path / name)
     shutil.copytree(ROOT / "requirements", tmp_path / "requirements")
+    shutil.copytree(ROOT / "areno/agent", tmp_path / "areno/agent")
     shutil.copytree(ROOT / "areno/accel/csrc/npu", tmp_path / "areno/accel/csrc/npu")
     shutil.copy2(ROOT / "areno/accel/csrc/grouped_linear_common.h", tmp_path / "areno/accel/csrc")
     shutil.copy2(ROOT / "areno/accel/csrc/routing_common.h", tmp_path / "areno/accel/csrc")
@@ -242,6 +243,7 @@ def test_sdist_includes_native_build_inputs(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     with tarfile.open(next((tmp_path / "dist").glob("*.tar.gz"))) as archive:
         names = {name.split("/", 1)[1] for name in archive.getnames() if "/" in name}
+    assert "areno/agent/ops_knowledge.md" in names
     assert "areno/accel/csrc/grouped_linear_common.h" in names
     assert "areno/accel/csrc/routing_common.h" in names
     assert "areno/accel/csrc/moe_permute_common.h" in names
