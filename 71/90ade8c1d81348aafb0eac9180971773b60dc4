@@ -1,0 +1,38 @@
+recipes/original/Qwen3_(4B)-Instruct.ipynb
+  s_e11c9d303ca03c::t_e33ae1d750bee0 94-128,136-137,178
+scripts/build_notebooks.py
+  s_e11c9d303ca03c::t_7487a8f971cf81 18,58
+  s_e11c9d303ca03c::t_1dd99156e3800c 26
+  s_e11c9d303ca03c::t_a207b0a2264008 22-24,65-78
+recipes/notebook/Kaggle-Qwen3_(4B)-Instruct.ipynb
+  s_e11c9d303ca03c::t_921d9e75cc2c61 51-53,56-60,62-73,131-165,173-174,215
+  s_e11c9d303ca03c::t_1dd99156e3800c 61
+recipes/notebook/Qwen3_(4B)-Instruct.ipynb
+  s_e11c9d303ca03c::t_1dd99156e3800c 63
+  s_e11c9d303ca03c::t_45166e1f466b01 43
+  s_e11c9d303ca03c::t_921d9e75cc2c61 53-55,58-62,64-75,133-167,175-176,219
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "7190ade8c1d81348aafb0eac9180971773b60dc4",
+  "prompts": {},
+  "sessions": {
+    "s_e11c9d303ca03c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26407-b92d-7c60-b1e7-8cbba5e40251",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Boris <coolhzb@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1dd99156e3800c": 106,
+    "t_45166e1f466b01": 104,
+    "t_7487a8f971cf81": 104,
+    "t_921d9e75cc2c61": 103,
+    "t_a207b0a2264008": 103,
+    "t_e33ae1d750bee0": 103
+  }
+}

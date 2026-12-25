@@ -1,0 +1,50 @@
+tests/test_rlcd_cpu.py
+  s_454ea8929395ff::t_549d11ef479311 1-125
+areno/api/jev/labels/rlcd.py
+  s_454ea8929395ff::t_549d11ef479311 1-84
+tests/test_inference_scheduler_cpu.py
+  s_454ea8929395ff::t_549d11ef479311 618-638
+areno/cli/train.py
+  s_454ea8929395ff::t_549d11ef479311 266-267,276-277,1280-1286
+areno/accel/kernels/invariant_linear.py
+  s_454ea8929395ff::t_549d11ef479311 38-40,78
+docs/cli/training.rst
+  s_454ea8929395ff::t_549d11ef479311 51-61
+areno/api/algorithms.py
+  s_454ea8929395ff::t_549d11ef479311 283-294,329-337
+areno/api/jev/labels/trainer.py
+  s_454ea8929395ff::t_549d11ef479311 42,52-73,117-118
+tests/test_native_attention_gpu.py
+  s_454ea8929395ff::t_549d11ef479311 670-679
+areno/api/jev/labels/loss.py
+  s_454ea8929395ff::t_549d11ef479311 1,26,43-51,54-56,60-114
+areno/engine/api.py
+  s_454ea8929395ff::t_549d11ef479311 336-347,363
+areno/api/backend/cuda/backend.py
+  s_454ea8929395ff::t_549d11ef479311 109-111,360,371
+areno/api/jev/labels/config.py
+  s_454ea8929395ff::t_549d11ef479311 6,71-103
+areno/engine/training.py
+  s_454ea8929395ff::t_549d11ef479311 40,221-234,246-247,565-575
+tests/test_algorithms_cpu.py
+  s_454ea8929395ff::t_549d11ef479311 27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "05d1bd3f2ec385eb2e53082e4efbb31ec1b6db35",
+  "prompts": {},
+  "sessions": {
+    "s_454ea8929395ff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f0c-b551-7e60-beed-9a2e943879f5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_549d11ef479311": 228
+  }
+}

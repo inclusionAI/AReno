@@ -1,0 +1,26 @@
+tests/test_inference_scheduler_cpu.py
+  s_454ea8929395ff::t_bf2473b413f507 618-638
+areno/api/backend/cuda/backend.py
+  s_454ea8929395ff::t_bf2473b413f507 360,371
+areno/engine/api.py
+  s_454ea8929395ff::t_bf2473b413f507 336-347,363
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "9069587e35cb181bb8791f25c746d9bef3869ad6",
+  "prompts": {},
+  "sessions": {
+    "s_454ea8929395ff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f0c-b551-7e60-beed-9a2e943879f5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_bf2473b413f507": 214
+  }
+}

@@ -1,0 +1,57 @@
+areno/models/minicpmv47/processing.py
+  s_4c24b27a14d396::t_caf05970672b1a 48,131
+  s_4c24b27a14d396::t_cb582bffc76894 175
+  s_4c24b27a14d396::t_ca86a24a446b37 1-12,29-47,49-83,85-130,132-174,176-181
+  s_4c24b27a14d396::t_2b475964760927 84
+  s_4c24b27a14d396::t_593e847c10c57e 13-28
+areno/export/architectures.py
+  s_4c24b27a14d396::t_a67e637c03101c 556,566
+  s_4c24b27a14d396::t_2b475964760927 557-565
+areno/models/minicpmv46/model.py
+  s_4c24b27a14d396::t_a67e637c03101c 419-420,931-936
+  s_4c24b27a14d396::t_f159c598a28198 63,774-776,786-791,1164,1180
+areno/engine/runtime/train_step.py
+  s_4c24b27a14d396::t_ff9aab2cf9754f 354-356
+  s_4c24b27a14d396::t_082130e5a47866 352-353
+areno/models/minicpmv47/model.py
+  s_4c24b27a14d396::t_2b475964760927 15-18
+  s_4c24b27a14d396::t_a67e637c03101c 1-14,19-28
+areno/models/__init__.py
+  s_4c24b27a14d396::t_a67e637c03101c 70-76,101,111
+areno/models/minicpmv47/__init__.py
+  s_4c24b27a14d396::t_a67e637c03101c 1-5
+docs/models/supported.rst
+  s_4c24b27a14d396::t_caf05970672b1a 41-43
+areno/api/tool_call_parser.py
+  s_4c24b27a14d396::t_a67e637c03101c 594
+areno/engine/data/tokenizer.py
+  s_4c24b27a14d396::t_227bf5337c0999 58,61-65
+tests/test_minicpmv47_multimodal_cpu.py
+  s_4c24b27a14d396::t_1927eed77a2cf7 8,19,23,39,44-45
+  s_4c24b27a14d396::t_ff9aab2cf9754f 1-5,7,52-55,57-91
+  s_4c24b27a14d396::t_2b475964760927 56
+  s_4c24b27a14d396::t_cb582bffc76894 6,9-18,20-22,24-38,40-43,46-51
+areno/cli/serve.py
+  s_4c24b27a14d396::t_caf05970672b1a 817,819
+areno/models/minicpmv46/checkpoint.py
+  s_4c24b27a14d396::t_c1ee78525f9332 39,205,230,268,345
+areno/api/multimodal.py
+  s_4c24b27a14d396::t_caf05970672b1a 56,146-149,153-154
+  s_4c24b27a14d396::t_38ca2bac32645e 155-156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "1500b3e276bb36b9faacd4929055f2e73c2137b7",
+  "prompts": {},
+  "sessions": {
+    "s_4c24b27a14d396": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22a4b-34fc-7b91-b779-52a2efb8d12b",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": null
+    }
+  }
+}

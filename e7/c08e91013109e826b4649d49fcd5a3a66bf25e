@@ -1,0 +1,35 @@
+tests/test_cli_diagnostics_cpu.py
+  s_c35f888a4ee016::t_6e5de8a039fd80 133,137,178
+  s_c35f888a4ee016::t_dd246c767a8877 134-136
+  s_c35f888a4ee016::t_231e49d200d56e 5,87,90,106-110,113-114,116,121-122,127-132,138-177,179-180,210,397-400,425-429
+areno/cli/diagnostics.py
+  s_c35f888a4ee016::t_dd246c767a8877 124-128
+  s_c35f888a4ee016::t_c2afcffe1272c4 66,68-71,74,83,89-100,103-123,129-134,140-141,143,145-147,149-176
+  s_c35f888a4ee016::t_2ffe72abb41b2a 72-73,135-138,144
+docs/cli/diagnostics.rst
+  s_c35f888a4ee016::t_e9228dee7d21f5 60,62-66,71-80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "e7c08e91013109e826b4649d49fcd5a3a66bf25e",
+  "prompts": {},
+  "sessions": {
+    "s_c35f888a4ee016": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab31-6cce-7623-8358-547aab2ebe37",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Boris <coolhzb@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_231e49d200d56e": 13,
+    "t_2ffe72abb41b2a": 13,
+    "t_6e5de8a039fd80": 13,
+    "t_c2afcffe1272c4": 13,
+    "t_dd246c767a8877": 13,
+    "t_e9228dee7d21f5": 13
+  }
+}

@@ -1,0 +1,22 @@
+README.md
+  s_f272ea34a388d2::t_7227268f181826 31,34-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "b9b13262c4abcc0cc5f7745bc97d1603f57ce5f2",
+  "prompts": {},
+  "sessions": {
+    "s_f272ea34a388d2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a182-9f98-7870-b40f-96ef06eb2a23",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7227268f181826": 34
+  }
+}

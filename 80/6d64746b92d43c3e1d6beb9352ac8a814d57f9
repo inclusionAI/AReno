@@ -1,0 +1,50 @@
+areno/dashboard/agent_skills.py
+  s_4c24b27a14d396::t_4f1375682a9363 1-8,10-12,14,16-29,31-134,166-217
+  s_4c24b27a14d396::t_06e0124d4f2138 9,13,15,30,135-165
+dashboard/src/main.jsx
+  s_4c24b27a14d396::t_e2404a53bea4dc 35,57-59,68-73,258-259,382-384,460-467,714-733,735-745,752-762,783-784,787-789,806,895,899,1064-1065,1092-1101,1107-1110,1113-1130,1932,2098-2104
+  s_4c24b27a14d396::t_dbad4ac41325cd 60-67,468,785,938-940,1111-1112,1885,1892-1894,1903-1931
+  s_4c24b27a14d396::t_291d3292e62345 746-751
+  s_4c24b27a14d396::t_9c77bdb6e12927 1933-1934
+docs/cli/dashboard.rst
+  s_4c24b27a14d396::t_3ee5b87321f22a 184,188,190-191,195
+  s_4c24b27a14d396::t_2d910ef603516c 181-183,185-187,189,192-194,196-199
+dashboard/src/agent-skills.jsx
+  s_4c24b27a14d396::t_dbad4ac41325cd 4,18-24,134
+  s_4c24b27a14d396::t_a9c86f8652d015 1-3,5-17,25-81,84-85,88-133,135-156
+  s_4c24b27a14d396::t_291d3292e62345 82-83,86-87
+areno/dashboard/dist/index.html
+  s_4c24b27a14d396::t_0c4daa8c3217be 7-8
+areno/dashboard/dist/assets/index-02VqFzom.js
+  s_4c24b27a14d396::t_0c4daa8c3217be 1-319
+areno/dashboard/server.py
+  s_4c24b27a14d396::t_e14497df2bb976 34,69,1712,1734,1754,2151-2178,2601-2609,2611,2615,2617
+  s_4c24b27a14d396::t_4831df55b0ecce 68,1587-1590,1594,1602-1610,1639,1658,1685,1728,1857-1858,2109-2150,2181,2189-2201,2205,2371-2379,2397-2400,2618
+  s_4c24b27a14d396::t_2d910ef603516c 1660-1665,2202-2204,2612-2614
+  s_4c24b27a14d396::t_c9c106a900bf9f 2495-2499
+  s_4c24b27a14d396::t_9bd760d8d5f55e 2179
+tests/test_dashboard_agent_skills_cpu.py
+  s_4c24b27a14d396::t_c9c106a900bf9f 95-98
+  s_4c24b27a14d396::t_2d910ef603516c 1-94,99-123
+areno/dashboard/dist/assets/index-Ouq_icvp.css
+  s_4c24b27a14d396::t_0c4daa8c3217be 1
+dashboard/src/styles.css
+  s_4c24b27a14d396::t_905747cbe6f8e1 2562-2563,2600,2603,2606,2608-2610
+  s_4c24b27a14d396::t_a9c86f8652d015 2766-2781
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "806d64746b92d43c3e1d6beb9352ac8a814d57f9",
+  "prompts": {},
+  "sessions": {
+    "s_4c24b27a14d396": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22a4b-34fc-7b91-b779-52a2efb8d12b",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

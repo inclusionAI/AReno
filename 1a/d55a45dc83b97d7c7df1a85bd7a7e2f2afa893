@@ -1,0 +1,63 @@
+recipes/general_announcement.md
+  s_e11c9d303ca03c::t_1e5d8fc04e40bb 3,5
+  s_e11c9d303ca03c::t_49b933e0c4bc87 2,4,6-7
+  s_e11c9d303ca03c::t_33620e6b42d9b5 1,8,10-12
+  s_e11c9d303ca03c::t_29021ae0273e1f 9
+scripts/build_notebooks.py
+  s_e11c9d303ca03c::t_5e6962f034b2ca 24,51
+  s_e11c9d303ca03c::t_76f41ea10ff856 128-129
+  s_e11c9d303ca03c::t_57baeab7a1d85f 11,131,135,149-150
+  s_e11c9d303ca03c::t_61c1ce05ebd096 82,90-96,98-99
+  s_e11c9d303ca03c::t_dd98a87222bd25 29-33,50
+  s_e11c9d303ca03c::t_13deb8085033cc 12-13,58-71,83-89,100
+  s_e11c9d303ca03c::t_08fea2b18546fe 72-79,97,121-125,140-144
+  s_e11c9d303ca03c::t_1f049c7b772bc7 1-10,14-19,21-23,25-28,34-49,52-54,56-57,80-81,101-111,118,127,130,132-134,136-138,146-148,151-157
+  s_e11c9d303ca03c::t_cd1b71a44d2fd9 112-117,119-120,126,139,145
+  s_e11c9d303ca03c::t_7ed556be4aac31 20,55
+recipes/general_announcement_attachments.json
+  s_e11c9d303ca03c::t_33620e6b42d9b5 1-7
+examples/sft/finetome/dataset_loader.py
+  s_e11c9d303ca03c::t_c646ada09ea9c6 1
+  s_e11c9d303ca03c::t_849c94fa9b1608 2-24
+recipes/original/Qwen3_(4B)-Instruct.ipynb
+  s_e11c9d303ca03c::t_08fea2b18546fe 1-381
+recipes/new_announcement.md
+  s_e11c9d303ca03c::t_cd1b71a44d2fd9 1
+recipes/notebook/Kaggle-Qwen3_(4B)-Instruct.ipynb
+  s_e11c9d303ca03c::t_eddb7b9d1e38f2 45
+  s_e11c9d303ca03c::t_0d49bc315a4ebe 337,339,389
+  s_e11c9d303ca03c::t_2ec5113a7c1ca9 9,11,13-14
+  s_e11c9d303ca03c::t_023d8defbbfd38 8,15,17-27,109-110,170-171,319-320
+  s_e11c9d303ca03c::t_3d0e2b0b6f4f3d 10,12
+  s_e11c9d303ca03c::t_08a75fc6182d1d 1-4,31-44,47-108,111-169,172-318,321-336,338,340-388,390-439
+  s_e11c9d303ca03c::t_246b61160a066a 5-7,16,28-30,46
+recipes/notebook/Qwen3_(4B)-Instruct.ipynb
+  s_e11c9d303ca03c::t_023d8defbbfd38 8,15,17-27,109-110,170-171,319-320
+  s_e11c9d303ca03c::t_0d49bc315a4ebe 337,339,389
+  s_e11c9d303ca03c::t_2ec5113a7c1ca9 9,11,13-14
+  s_e11c9d303ca03c::t_c888dd9aeb3979 179,181,213-214,434-435
+  s_e11c9d303ca03c::t_7dfbb33c3f6780 178
+  s_e11c9d303ca03c::t_08a75fc6182d1d 1-4,31-44,47-108,111-169,172-177,182-212,215-318,321-336,338,340-388,390-433,436-439
+  s_e11c9d303ca03c::t_246b61160a066a 5-7,16,28-30,46
+  s_e11c9d303ca03c::t_eddb7b9d1e38f2 45
+  s_e11c9d303ca03c::t_3d0e2b0b6f4f3d 10,12
+  s_e11c9d303ca03c::t_f57157597bdaaf 180
+recipes/Notebook_Template.ipynb
+  s_e11c9d303ca03c::t_81640d9b6e49c8 1-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "1ad55a45dc83b97d7c7df1a85bd7a7e2f2afa893",
+  "prompts": {},
+  "sessions": {
+    "s_e11c9d303ca03c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26407-b92d-7c60-b1e7-8cbba5e40251",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Boris <coolhzb@gmail.com>"
+    }
+  }
+}

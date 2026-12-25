@@ -1,0 +1,22 @@
+tests/test_rlcd_cpu.py
+  s_454ea8929395ff::t_93b49a6e938abf 73-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "e228bb2576269c09b0d7a66b85329a9b88c6b27c",
+  "prompts": {},
+  "sessions": {
+    "s_454ea8929395ff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f0c-b551-7e60-beed-9a2e943879f5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_93b49a6e938abf": 214
+  }
+}

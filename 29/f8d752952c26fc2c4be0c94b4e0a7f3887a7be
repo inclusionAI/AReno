@@ -1,0 +1,19 @@
+tests/probe_723.py
+  s_454ea8929395ff::t_07fe8bfc0f3c5d 26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "29f8d752952c26fc2c4be0c94b4e0a7f3887a7be",
+  "prompts": {},
+  "sessions": {
+    "s_454ea8929395ff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f0c-b551-7e60-beed-9a2e943879f5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

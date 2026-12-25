@@ -1,0 +1,35 @@
+areno/api/jev/labels/trainer.py
+  s_454ea8929395ff::t_c98301c957ba5e 74-76,79,86,118-120
+areno/cli/train.py
+  s_454ea8929395ff::t_2740d3e9deafe0 90
+  s_454ea8929395ff::t_c98301c957ba5e 263-264,1289,1946
+areno/api/jev/labels/rlcd.py
+  s_454ea8929395ff::t_c98301c957ba5e 3,5,13,18-44
+areno/api/jev/labels/config.py
+  s_454ea8929395ff::t_c98301c957ba5e 77
+tests/test_rlcd_cpu.py
+  s_454ea8929395ff::t_b9f3d0ccabc349 126-138,148-160
+  s_454ea8929395ff::t_27383b88fdf529 139-147
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f2148cfaf4bad2cd8dc8f59b942b6435e10edcc3",
+  "prompts": {},
+  "sessions": {
+    "s_454ea8929395ff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f0c-b551-7e60-beed-9a2e943879f5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_27383b88fdf529": 230,
+    "t_2740d3e9deafe0": 230,
+    "t_b9f3d0ccabc349": 230,
+    "t_c98301c957ba5e": 230
+  }
+}

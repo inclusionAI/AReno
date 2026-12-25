@@ -1,0 +1,43 @@
+areno/api/jev/labels/tsgp.py
+  s_454ea8929395ff::t_afeb8b9fa28a34 1-2,5-22,25-51,64-73,75-80,82-101,107-111,113-116,121,130-146
+  s_454ea8929395ff::t_b8fd5be12a3294 3-4,102-106,112
+  s_454ea8929395ff::t_c56810402848a6 23-24,52-63,74,81,117-120,122-129
+areno/cli/train.py
+  s_454ea8929395ff::t_7c0ee74c18edef 91-94,270-271,280-281,283,1109,1171-1172,1176-1178,1181,1835
+  s_454ea8929395ff::t_c56810402848a6 282,1179,1836-1846
+areno/api/backend/cuda/backend.py
+  s_454ea8929395ff::t_7c0ee74c18edef 110
+tests/test_algorithms_cpu.py
+  s_454ea8929395ff::t_7c0ee74c18edef 27
+areno/api/algorithms.py
+  s_454ea8929395ff::t_7c0ee74c18edef 283-294,341-349
+docs/cli/training.rst
+  s_454ea8929395ff::t_b8fd5be12a3294 51-71
+areno/api/jev/labels/config.py
+  s_454ea8929395ff::t_afeb8b9fa28a34 104-126,131
+  s_454ea8929395ff::t_c56810402848a6 127-130
+tests/test_tsgp_cpu.py
+  s_454ea8929395ff::t_c56810402848a6 1-119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "fadfd88f35fece3c8d7c3549aee0bc4436c199c7",
+  "prompts": {},
+  "sessions": {
+    "s_454ea8929395ff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f0c-b551-7e60-beed-9a2e943879f5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7c0ee74c18edef": 248,
+    "t_afeb8b9fa28a34": 248,
+    "t_b8fd5be12a3294": 248,
+    "t_c56810402848a6": 248
+  }
+}

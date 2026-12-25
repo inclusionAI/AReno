@@ -1,0 +1,20 @@
+docs/models/supported.rst
+  s_4c24b27a14d396::t_f9a5a6a399f0cd 63
+  s_4c24b27a14d396::t_96c732ac49ec64 61-62,64-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "daba535380c291be50ab5638cf7ae325dfb83cbc",
+  "prompts": {},
+  "sessions": {
+    "s_4c24b27a14d396": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22a4b-34fc-7b91-b779-52a2efb8d12b",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

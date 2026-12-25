@@ -1,0 +1,28 @@
+tests/test_serve_cli_cpu.py
+  s_e11c9d303ca03c::t_5cba227dda44a4 274
+  s_e11c9d303ca03c::t_7b07d89966d52d 377-378
+  s_e11c9d303ca03c::t_da02ec44d88ee3 258-259,294,311-315,332,343-348,352
+  s_e11c9d303ca03c::t_35435a95eb79ba 3,8-9,14,260-273,275-293,295-310,316-331,333-342,349-351,353-376
+docs/cli/inference.rst
+  s_e11c9d303ca03c::t_35435a95eb79ba 26,30-40,77-78,116-125
+  s_e11c9d303ca03c::t_47cd35212ce0b4 126
+areno/cli/serve.py
+  s_e11c9d303ca03c::t_696c6b1d54c157 582,674-679,685,701-703
+  s_e11c9d303ca03c::t_35435a95eb79ba 670-673,680-684,686-700,704-706,1111,1130-1134,1208-1212,1230-1244,1258-1278,1299-1305
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "51bbb24d00d33934b8d4677537d1b1267ff8e112",
+  "prompts": {},
+  "sessions": {
+    "s_e11c9d303ca03c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26407-b92d-7c60-b1e7-8cbba5e40251",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Boris <coolhzb@gmail.com>"
+    }
+  }
+}

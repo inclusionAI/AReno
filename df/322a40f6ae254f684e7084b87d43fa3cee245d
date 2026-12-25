@@ -1,0 +1,31 @@
+scripts/sft/H200/run_areno_sft_fp32-H200-v5-FI-L1-refined.conf
+  s_f34a8ea9e558a1::t_1e1fadb25a592b 1-15
+scripts/sft/H200/run_areno_sft_fp32-H200-v5-FI-L1-refined.sh
+  s_f34a8ea9e558a1::t_1e1fadb25a592b 1-10
+scripts/sft/H200/run_areno_sft_fp32_H200_v5_FI_L1_refined.py
+  s_f34a8ea9e558a1::t_1e1fadb25a592b 1-91
+scripts/sft/H200/run_areno_sft_fp32-H200-v5-FI-L1-refined.md
+  s_f34a8ea9e558a1::t_cb64f8519fbcce 82-83
+  s_f34a8ea9e558a1::t_2613ec101f9945 1-38,40-81
+  s_f34a8ea9e558a1::t_7941de1e9bc39c 39
+scripts/sft/README.md
+  s_f34a8ea9e558a1::t_2613ec101f9945 3-5,13
+tests/test_sft_h200_v5_fi_l1_launcher_cpu.py
+  s_f34a8ea9e558a1::t_9d61860dedc4bb 1-178
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "df322a40f6ae254f684e7084b87d43fa3cee245d",
+  "prompts": {},
+  "sessions": {
+    "s_f34a8ea9e558a1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a177ec-4e8e-7bc0-b517-6de497cded00",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "成闲 <kyrie.wc@antgroup.com>"
+    }
+  }
+}

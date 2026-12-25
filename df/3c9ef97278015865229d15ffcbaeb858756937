@@ -1,0 +1,33 @@
+tests/test_npu_build_cpu.py
+  s_c35f888a4ee016::t_57794b87f478f3 230,246
+scripts/lib/common.sh
+  s_c35f888a4ee016::t_23322e7073af23 763-764,766-767,771,774
+  s_c35f888a4ee016::t_7368271d5e2704 765
+pyproject.toml
+  s_c35f888a4ee016::t_23322e7073af23 7,76
+tests/test_cli_diagnostics_cpu.py
+  s_c35f888a4ee016::t_7368271d5e2704 406-410
+  s_c35f888a4ee016::t_57794b87f478f3 10,372-405,411-412
+  s_c35f888a4ee016::t_0aa219c37255a4 413
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "df3c9ef97278015865229d15ffcbaeb858756937",
+  "prompts": {},
+  "sessions": {
+    "s_c35f888a4ee016": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab31-6cce-7623-8358-547aab2ebe37",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Boris <coolhzb@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_23322e7073af23": 9,
+    "t_57794b87f478f3": 8,
+    "t_7368271d5e2704": 9
+  }
+}

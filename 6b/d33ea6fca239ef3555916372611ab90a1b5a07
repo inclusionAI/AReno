@@ -1,0 +1,71 @@
+areno/engine/layers/attention.py
+  s_4c24b27a14d396::t_ed2b8e6efd0290 35-43,45,54,72-75,129,136,151
+  s_4c24b27a14d396::t_979f66f0cb2a5a 44,55,79,148-150
+tests/test_gpt2_adapter_cpu.py
+  s_4c24b27a14d396::t_c341e60f544749 8,23,56-57
+  s_4c24b27a14d396::t_b991ff54b23e3c 5,20,22,31-32
+  s_4c24b27a14d396::t_0ac449bd9afaac 60
+  s_4c24b27a14d396::t_4f186925d3ac38 67
+  s_4c24b27a14d396::t_cbd57730daf815 1-4,6-7,9-19,21,24-30,33-55,58-59,61-66,68-75
+areno/models/qwen3/model.py
+  s_4c24b27a14d396::t_c8cfa2ea09d086 473
+  s_4c24b27a14d396::t_8a0b2973e50c4c 416-418,422-423,445,471-472
+  s_4c24b27a14d396::t_73b47751e5478a 438-441
+areno/engine/api.py
+  s_4c24b27a14d396::t_c341e60f544749 270-279
+  s_4c24b27a14d396::t_67fcae3905c324 334,465
+areno/models/gpt2/checkpoint.py
+  s_4c24b27a14d396::t_78d3eb2c920ebb 1-15,21-60
+  s_4c24b27a14d396::t_9490f8bb41eede 16-20
+areno/engine/layers/attention_backend/infer.py
+  s_4c24b27a14d396::t_979f66f0cb2a5a 45-51,57,119,139,163,286-289,293-295
+areno/engine/checkpoints/io.py
+  s_4c24b27a14d396::t_1d7e9bdd848b8c 265,269-273,278,292,806-808,814
+tests/test_native_attention_gpu.py
+  s_4c24b27a14d396::t_cff1afbb75a115 551-573
+areno/models/__init__.py
+  s_4c24b27a14d396::t_80ff76c9c6f1a2 91-97,99
+docs/models/supported.rst
+  s_4c24b27a14d396::t_80ff76c9c6f1a2 25-28
+areno/dashboard/flow/model_presets.py
+  s_4c24b27a14d396::t_80ff76c9c6f1a2 8
+areno/accel/kernels/native_attention.py
+  s_4c24b27a14d396::t_4c1aab864ac138 190,388
+  s_4c24b27a14d396::t_ae0bf637f8b215 171,175-181,191,345,347
+areno/models/gpt2/model.py
+  s_4c24b27a14d396::t_78d3eb2c920ebb 1-55,57,61-120,122-147
+  s_4c24b27a14d396::t_cbd57730daf815 56
+  s_4c24b27a14d396::t_73b47751e5478a 121
+  s_4c24b27a14d396::t_979f66f0cb2a5a 58-60
+areno/cli/serve.py
+  s_4c24b27a14d396::t_dd53a57770241b 236-238
+  s_4c24b27a14d396::t_c341e60f544749 573-580
+areno/engine/layers/attention_backend/train.py
+  s_4c24b27a14d396::t_4c1aab864ac138 61-67,73,94-95,100-103,107,111-114,169-172,179
+areno/engine/config.py
+  s_4c24b27a14d396::t_73b47751e5478a 210
+tests/test_inference_scheduler_cpu.py
+  s_4c24b27a14d396::t_f119b3255c6f14 513-515,556-558,600-602,643-645
+  s_4c24b27a14d396::t_2842e175b2d34b 12,154-156
+areno/models/gpt2/__init__.py
+  s_4c24b27a14d396::t_78d3eb2c920ebb 1-5
+areno/engine/checkpoints/common.py
+  s_4c24b27a14d396::t_3c0b04a7453c50 67,93,124,379,394,414,428-430,435,732-736,826-831,939-940,946-947,1031
+  s_4c24b27a14d396::t_9490f8bb41eede 1032-1034
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "6bd33ea6fca239ef3555916372611ab90a1b5a07",
+  "prompts": {},
+  "sessions": {
+    "s_4c24b27a14d396": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22a4b-34fc-7b91-b779-52a2efb8d12b",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": null
+    }
+  }
+}

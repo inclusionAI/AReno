@@ -1,0 +1,59 @@
+recipes/notebook/Kaggle-Qwen3_(4B)-Instruct.ipynb
+  s_e11c9d303ca03c::t_0d49bc315a4ebe 226,246-249,251-258,260-290
+  s_e11c9d303ca03c::t_e1c9fa94c226d5 237,241-245,259
+  s_e11c9d303ca03c::t_c888dd9aeb3979 236,238-240,250
+  s_e11c9d303ca03c::t_c64fa9a05ff36c 215,224
+recipes/original/Qwen3_(4B)-Instruct.ipynb
+  s_e11c9d303ca03c::t_9c4c6eaa515a51 172
+  s_e11c9d303ca03c::t_c888dd9aeb3979 184,186-188,198
+  s_e11c9d303ca03c::t_389b6abf31e2fb 185,189-193,207
+  s_e11c9d303ca03c::t_0d49bc315a4ebe 174,194-197,199-206,208-211,213-220,222-232,234-238
+  s_e11c9d303ca03c::t_2c84f6a7ca96d9 163
+recipes/notebook/Qwen3_(4B)-Instruct.ipynb
+  s_e11c9d303ca03c::t_c64fa9a05ff36c 221,232
+  s_e11c9d303ca03c::t_c888dd9aeb3979 180,182,214-215,244,246-248,319-320
+  s_e11c9d303ca03c::t_0d49bc315a4ebe 234,254-257,259-266,268-298
+  s_e11c9d303ca03c::t_e1c9fa94c226d5 245,249-253,258,267
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "1e26105d97d9915b65b438fcab60d91c9a8f1049",
+  "prompts": {},
+  "sessions": {
+    "s_e11c9d303ca03c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26407-b92d-7c60-b1e7-8cbba5e40251",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Boris <coolhzb@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0d49bc315a4ebe": 90,
+    "t_0f380209341964": 89,
+    "t_1dd4faf3a9b3c9": 89,
+    "t_222c03aa40ff86": 86,
+    "t_3464a60ddcd0ba": 90,
+    "t_389b6abf31e2fb": 86,
+    "t_3d5325e7a91bd6": 85,
+    "t_628c12dc6934d9": 83,
+    "t_7ff0161eca017e": 89,
+    "t_8b875e3093c712": 89,
+    "t_8f72854c740dd2": 89,
+    "t_9881c0562773d4": 83,
+    "t_9c2741cdeb821e": 85,
+    "t_9c4c6eaa515a51": 83,
+    "t_a7ae291668e8fc": 90,
+    "t_c20d0fcf211099": 89,
+    "t_c64fa9a05ff36c": 83,
+    "t_c888dd9aeb3979": 84,
+    "t_ca9e357fa6d1c8": 85,
+    "t_d21f0d78143930": 89,
+    "t_e1c9fa94c226d5": 86,
+    "t_ea913d2f41adbe": 86,
+    "t_eedcce064b44e2": 90,
+    "t_f893e119daffa2": 84
+  }
+}
