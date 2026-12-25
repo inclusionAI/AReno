@@ -8,6 +8,16 @@ adding the log denominator to 32 before subtracting it from the target
 can change that residual appreciably. In BF16, rounding the target
 probability before subtracting it from one can erase the gradient.
 
+For a single unsharded matrix, the dense fallback uses the native FP32
+row reduction in a reusable buffer of at most 16 MiB. At a row maximum,
+the negative log probability gives the shifted log denominator directly.
+Summing separate vocabulary tiles can round that denominator differently,
+which matters when the target probability is close to one. The buffer
+must fit at least one row. Wider rows, explicit vocabulary chunks and
+sharded inputs still use tiled sums. Backward recomputes probabilities
+in tiles. This path already has logits and is a correctness control for
+a tiled projection.
+
 Run the comparison
 ------------------
 
