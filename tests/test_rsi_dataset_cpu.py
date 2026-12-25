@@ -1,4 +1,4 @@
-"""Exercise the dataset helper and live training/evaluation loop on loopback."""
+"""Exercise independent dataset, rollout and training calls on loopback."""
 
 import json
 import subprocess
@@ -12,7 +12,6 @@ import pytest
 SKILLS = Path(__file__).resolve().parents[1] / ".agents/skills"
 PREPARE = SKILLS / "areno-rsi-dataset-prepare/scripts/prepare.py"
 TRAIN = SKILLS / "areno-serve-train/scripts/train.py"
-EVAL = SKILLS / "areno-serve-eval/scripts/eval.py"
 
 
 def run(cwd, script, *args, data=None, ok=True):
@@ -28,109 +27,116 @@ def run(cwd, script, *args, data=None, ok=True):
     return result
 
 
-def test_prepare_and_extend_preserve_holdout(tmp_path, monkeypatch):
+def test_prepare_can_replace_or_append_either_split_without_history(tmp_path, monkeypatch):
     monkeypatch.setenv("ARENO_TRAIN_TOKEN", "test-token")
     (tmp_path / "generate.py").write_text(
         """import os
 assert "ARENO_TRAIN_TOKEN" not in os.environ
 def generate():
-    yield dict(prompt="training", expected="answer", split="train", group="a")
-    yield dict(prompt="held out", expected="reference", split="eval", group="b", category="hard")
+    yield dict(prompt="same", split="eval", group="a")
+    yield dict(prompt="same", group="a")
+    yield dict(prompt="same", group="a")
 """
     )
-    run(tmp_path, PREPARE, "init", "generate.py")
     train, held_out = tmp_path / "train.jsonl", tmp_path / "eval.jsonl"
-    original = held_out.read_bytes()
-    assert json.loads(original) == {"prompt": "held out", "expected": "reference", "group": "b", "category": "hard"}
-    assert "already exists" in run(tmp_path, PREPARE, "init", "generate.py", ok=False).stderr
+    for action in ("extend", "init", "init"):
+        result = run(tmp_path, PREPARE, action, "generate.py")
+        assert json.loads(result.stdout) == {"train_added": 2, "eval_added": 1}
+        assert train.read_text() == held_out.read_text() * 2
+        assert json.loads(held_out.read_text()) == {"prompt": "same", "group": "a"}
 
-    extra = tmp_path / "extra.jsonl"
-    good = {"prompt": "more", "expected": "correct", "category": "hard"}
-    for bad in (
-        {"prompt": " held   out "},
-        {"prompt": "variant", "group": "b"},
-        {"prompt": "other", "split": "eval"},
-        {"prompt": "more"},
-        {"prompt": " "},
-    ):
-        extra.write_text(json.dumps(good) + "\n" + json.dumps(bad))
-        run(tmp_path, PREPARE, "extend", extra, ok=False)
-        assert json.loads(train.read_text())["prompt"] == "training"
-    extra.write_text(json.dumps(good))
-    run(tmp_path, PREPARE, "extend", extra)
-    assert [json.loads(line)["prompt"] for line in train.read_text().splitlines()] == ["training", "more"]
-    assert held_out.read_bytes() == original
+    train.write_text("unrelated data")
+    cases = tmp_path / "new.jsonl"
+    cases.write_text('{"split":"eval","metadata":[1,2]}')
+    run(tmp_path, PREPARE, "extend", cases)
+    assert len(held_out.read_text().splitlines()) == 2
+    run(tmp_path, PREPARE, "init", cases)
+    assert json.loads(held_out.read_text()) == {"metadata": [1, 2]}
+    assert train.read_text() == "unrelated data"
 
 
-@pytest.mark.parametrize("judge_args", [(), ("--judge", "judge.py")])
-def test_rsi_training_evaluates_each_version_and_accepts_targeted_data(tmp_path, monkeypatch, judge_args):
+@pytest.mark.parametrize("split", ["train", "eval"])
+def test_prepare_single_split_custom_path_and_invalid_input(tmp_path, split):
+    cases = tmp_path / "cases.jsonl"
+    output = tmp_path / "out.jsonl"
+    cases.write_text(json.dumps({"split": split, "data": 1}) + "\n")
+    args = (f"--{split}-output", output)
+    run(tmp_path, PREPARE, "init", cases, *args)
+    assert not (tmp_path / "train.jsonl").exists() and not (tmp_path / "eval.jsonl").exists()
+    cases.write_text(cases.read_text() + '{"split":"unknown"}')
+    run(tmp_path, PREPARE, "init", cases, *args, ok=False)
+    assert json.loads(output.read_text()) == {"data": 1}
+
+
+@pytest.fixture
+def requests(tmp_path, monkeypatch):
     events = []
-    version = 0
 
     class Handler(BaseHTTPRequestHandler):
-        def reply(self, data):
+        def do_POST(self):
+            assert self.headers["Authorization"] == "Bearer test-token"
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            events.append((self.path, body))
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(json.dumps(data).encode())
-
-        def do_GET(self):
-            assert self.path == "/train/status" and self.headers["Authorization"] == "Bearer test-token"
-            self.reply({"pid": 42, "version": version, "model": "test"})
-
-        def do_POST(self):
-            nonlocal version
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            if self.path == "/train":
-                assert self.headers["Authorization"] == "Bearer test-token"
-                events.append(body["examples"][0]["prompt"])
-                version += 1
-                self.reply({"version": version})
-                return
-            assert self.path == "/v1/chat/completions" and not self.headers.get("Authorization")
-            assert body["messages"] == [{"role": "user", "content": "held out"}]
-            events.append(f"eval-{version}")
-            if version == 3:
-                self.send_error(503)
-                return
-            self.reply({"choices": [{"message": {"content": "right" if version == 2 else "wrong"}}]})
-
-    def update(prompt, ok=True):
-        block = {"algo": "sft", "examples": [{"prompt": prompt, "response": "target"}]}
-        return run(tmp_path, TRAIN, "train", *judge_args, data=block, ok=ok)
+            self.wfile.write(b'{"version":7}')
 
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
-        log = tmp_path / "eval-results.jsonl"
         monkeypatch.setenv("ARENO_TRAIN_URL", f"http://127.0.0.1:{server.server_port}")
         monkeypatch.setenv("ARENO_TRAIN_TOKEN", "test-token")
-        monkeypatch.setenv("ARENO_DATASET_SCRIPT", str(PREPARE))
-        monkeypatch.setenv("ARENO_EVAL_SCRIPT", str(EVAL))
-        monkeypatch.setenv("ARENO_EVAL_LOG", str(log))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            assert "prepare" in update("first", ok=False).stderr
-            (tmp_path / "cases.jsonl").write_text(
-                '{"split":"train","prompt":"first","expected":"target"}\n'
-                '{"split":"eval","prompt":"held out","expected":"right","category":"hard"}\n'
-            )
-            run(tmp_path, PREPARE, "init", "cases.jsonl")
-            assert "train.jsonl" in update("held out", ok=False).stderr
-            assert "train.jsonl" in run(tmp_path, TRAIN, "rollout", data={"prompt": "held out"}, ok=False).stderr
-            if judge_args:
-                (tmp_path / "judge.py").write_text("def score(case, answer): return float(answer == 'right')")
-                run(tmp_path, EVAL, "eval.jsonl", *judge_args)
-            assert json.loads(update("first").stdout)["version"] == 1
-            scores = [json.loads(line) for line in log.read_text().splitlines()]
-            assert scores[-1]["by_category"]["hard"]["score"] == 0
-            (tmp_path / "extra.jsonl").write_text('{"prompt":"targeted","expected":"target","category":"hard"}')
-            run(tmp_path, PREPARE, "extend", "extra.jsonl")
-            assert json.loads(update("targeted").stdout)["version"] == 2
-            assert events == ["eval-0", "first", "eval-1", "targeted", "eval-2"]
-            assert json.loads(log.read_text().splitlines()[-1])["delta_vs_baseline"] == 1
-            failure = update("first", ok=False)
-            assert json.loads(failure.stdout)["version"] == 3 and "retry evaluation only" in failure.stderr
-            assert "No update was submitted" in update("first", ok=False).stderr
-            assert version == 3 and len(log.read_text().splitlines()) == 3
+            yield events
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_rollout_and_train_forward_only_the_requested_block(tmp_path, monkeypatch, requests):
+    for key in ("ARENO_DATASET_SCRIPT", "ARENO_EVAL_SCRIPT", "ARENO_EVAL_LOG"):
+        monkeypatch.setenv(key, str(tmp_path / "missing"))
+    rollout = {"prompt": "new input", "n": 2}
+    run(tmp_path, TRAIN, "rollout", data=rollout)
+    expected = [("/train/rollout", rollout)]
+    sft = {"algo": "sft", "examples": [{"prompt": "new input", "response": "answer"}]}
+    result = run(tmp_path, TRAIN, "train", data=sft)
+    assert json.loads(result.stdout) == {"version": 7}
+    expected.append(("/train", sft))
+    for name in ("train.jsonl", "eval.jsonl"):
+        (tmp_path / name).write_text("invalid JSON")
+    for algo in ("grpo", "gspo"):
+        block = {"algo": algo, "groups": [{"group_id": "g", "rewards": [0, 1]}]}
+        (tmp_path / "block.json").write_text(json.dumps(block))
+        run(tmp_path, TRAIN, "train", "--file", "block.json", "--judge", "missing.py")
+        expected.append(("/train", block))
+    assert requests == expected
+    assert not (tmp_path / "missing").exists()
+
+
+def test_sft_jsonl_uses_only_selected_rows_without_rsi(tmp_path, monkeypatch, requests):
+    monkeypatch.delenv("ARENO_DATASET_SCRIPT", raising=False)
+    source = tmp_path / "pairs.jsonl"
+    source.write_text('{"prompt":"a","expected":"1"}\n{"prompt":"b","response":"2"}\n')
+    run(tmp_path, TRAIN, "train", "--sft", "1", "--file", source)
+    run(tmp_path, TRAIN, "train", "--sft", "--limit", "1", "--file", source)
+    assert requests == [
+        ("/train", {"algo": "sft", "examples": [{"prompt": key, "response": value}]})
+        for key, value in (("b", "2"), ("a", "1"))
+    ]
+
+
+def test_sft_shortcut_rejects_invalid_inputs_before_requests(tmp_path, requests):
+    (tmp_path / "train.jsonl").write_text('{"prompt":"sample for scoring"}\n')
+    assert "response or expected" in run(tmp_path, TRAIN, "train", "--sft", ok=False).stderr
+    assert "No training rows" in run(tmp_path, TRAIN, "train", "--sft", "1", ok=False).stderr
+    assert "nonnegative" in run(tmp_path, TRAIN, "train", "--sft", "-1", ok=False).stderr
+    assert "requires --sft" in run(tmp_path, TRAIN, "train", "--limit", "1", ok=False).stderr
+    assert not requests
+
+
+def test_sft_shortcut_passes_only_chat_context_and_target(tmp_path, requests):
+    context = {"messages": [{"role": "user", "content": "play"}], "tools": [{"function": {"name": "move"}}]}
+    (tmp_path / "pairs.jsonl").write_text(json.dumps({**context, "expected": "move", "metadata": 7}))
+    run(tmp_path, TRAIN, "train", "--sft", "--file", "pairs.jsonl")
+    assert requests == [("/train", {"algo": "sft", "examples": [{**context, "response": "move"}]})]

@@ -454,3 +454,212 @@ def test_disconnected_save_drains_chat_and_blocks_new_readers(server):
         assert fake.events == ["begin", "read", "done", "end", "save", "begin", "read", "done"]
 
     server(scenario)
+
+
+def test_bash_game_tool_rollout_and_supervised_context(server):
+    import json
+    from types import SimpleNamespace
+
+    from examples.agentic.bash_game.game import BashGame, format_prompt, parse_move, tool_schema
+
+    async def scenario(client, fake, state):
+        tools = [tool_schema()]
+        messages = [
+            {"role": "system", "content": "Play Bash Game."},
+            {"role": "user", "content": format_prompt({"n": 7, "m": 3})},
+        ]
+        rendered = []
+
+        def render(history, **kwargs):
+            rendered.append((history, kwargs))
+            return [8, 7, 6]
+
+        def decode(tokens, **kwargs):
+            if tokens[0] == 4:
+                return json.dumps({"name": "submit_move", "arguments": {"take": 3}})
+            return "invalid move"
+
+        state.tokenizer.apply_chat_template = render
+        state.tokenizer.decode = decode
+        context = {"messages": messages, "tools": tools}
+        response = await client.post(
+            "/train/rollout", json={**context, "tool_choice": "required", "n": 2}, headers=AUTH
+        )
+        assert response.status_code == 200, response.text
+        group = response.json()
+        assert rendered[0][0] == messages and rendered[0][1]["tools"] == tools
+        assert rendered[0][1]["add_generation_prompt"]
+        choices = group["choices"]
+        assert [choice["finish_reason"] for choice in choices] == ["tool_calls", "stop"]
+        oracle = BashGame(7, 3).optimal_move()
+        rewards = [int(parse_move(SimpleNamespace(**c["message"])) == oracle) for c in choices]
+        assert rewards == [1, 0]
+        block = {"algo": "grpo", "groups": [{"group_id": group["group_id"], "rewards": rewards}]}
+        receipt = await client.post("/train", json=block, headers=AUTH)
+        assert receipt.json()["rows"] == 2
+        rows, _, _ = fake.batch
+        assert rows[0].tokens == [8, 7, 6, 4] and rows[0].logprobs == [0, 0, 0, -0.5]
+        assert rows[0].reward == 1 and rows[1].reward == 0
+
+        # SFT also accepts a tool-bearing chat prefix without a cached rollout.
+        target = {"algo": "sft", "examples": [{**context, "response": "abc"}]}
+        assert (await client.post("/train", json=target, headers=AUTH)).status_code == 200
+        row = fake.batch[0][0]
+        assert row.tokens == [8, 7, 6, 3, 3, 3, 9]
+        assert row.prompt_mask == [True] * 3 + [False] * 4
+        assert rendered[-1] == rendered[0]
+
+    server(scenario)
+
+
+@pytest.mark.parametrize("algo", ["grpo", "gspo"])
+def test_agentic_group_uses_exact_contexts_and_whole_trajectory_rewards(server, algo):
+    from areno.api.backend.common import train_microbatches, train_sequence_ids
+    from areno.api.backend.cuda.training import make_train_pack
+
+    async def scenario(client, fake, state):
+        tools = [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}]
+        history = []
+
+        def render(messages, **kwargs):
+            assert kwargs["tools"] == tools
+            history.append(messages)
+            return [8, 7, 6, 1] if len(messages) > 1 else [1, 2]
+
+        state.tokenizer.apply_chat_template = render
+        state.tokenizer.decode = lambda tokens, **kw: '{"name":"lookup","arguments":{}}' if tokens[0] == 5 else "ok"
+
+        async def rollout(**payload):
+            return await client.post("/train/rollout", json=payload, headers=AUTH)
+
+        first = (await rollout(**CHAT, tools=tools, n=2)).json()
+        key = first["group_id"]
+        choice = first["choices"][1]
+        assert choice["turn"] == 1 and choice["index"] == 1
+        call = choice["message"]["tool_calls"][0]
+        continuation = dict(group_id=key, index=1, turn=1)
+        observation = {"role": "tool", "tool_call_id": call["id"], "content": "private result"}
+        invalid = [{**observation, "tool_call_id": "wrong"}]
+        assert (await rollout(**continuation, messages=invalid)).status_code == 422
+        assert (await rollout(**continuation, messages=CHAT["messages"])).status_code == 422
+        assert (await rollout(**continuation, messages=[observation], max_tokens=1024)).status_code == 422
+        assert fake.events.count("read") == 1
+        step = await rollout(**continuation, messages=[observation])
+        assert step.status_code == 200, step.text
+        assert step.json()["choices"][0] == {
+            "index": 1,
+            "turn": 2,
+            "message": {"role": "assistant", "content": "ok"},
+            "finish_reason": "stop",
+        }
+        assert history[-1][0] == CHAT["messages"][0]
+        assert history[-1][1]["tool_calls"][0]["id"] == call["id"]
+        assert history[-1][1]["tool_calls"][0]["function"]["arguments"] == {}
+        assert history[-1][2] == observation
+        assert (await rollout(**continuation, messages=[observation])).status_code == 409
+
+        async def train(**extra):
+            group = {"group_id": key, "rewards": [0, 1], **extra}
+            return await client.post("/train", json={"algo": algo, "groups": [group]}, headers=AUTH)
+
+        assert (await train()).status_code == 422
+        assert (await train(turn_counts=[1, 1])).status_code == 409
+        assert not fake.start.is_set()
+        receipt = await train(turn_counts=[1, 2])
+        assert receipt.json()["rows"] == 3
+        rows, loss, size = fake.batch
+        assert loss.__name__ == f"{algo}_loss_fn"
+        assert train_sequence_ids(rows) == [0, 1, 1]
+        assert [len(batch) for batch in train_microbatches(rows, size)] == [1, 2]
+        assert [r.tokens for r in rows] == [[1, 2, 4], [1, 2, 5], [8, 7, 6, 1, 4]]
+        assert [r.reward for r in rows] == [0, 1, 1]
+        assert [r.scalar_advantage for r in rows] == pytest.approx([-1, 1, 1])
+        assert rows[2].logprobs == [0, 0, 0, 0, -0.5]
+        pack = make_train_pack(rows)
+        assert pack["prompt_mask"][2].tolist() == [True, True, True, True, False]
+        assert pack["loss_sequence_ids"].tolist() == [0, 1, 1]
+        assert (await rollout(group_id=key, index=1, turn=2, **CHAT)).status_code == 409
+
+    server(scenario)
+
+
+def test_agentic_concurrent_steps_only_commit_one_and_drain_before_update(server):
+    async def scenario(client, fake, state):
+        response = await client.post("/train/rollout", json={**CHAT, "n": 2}, headers=AUTH)
+        key = response.json()["group_id"]
+        fake.read.clear()
+        step = {"group_id": key, "index": 0, "turn": 1, **CHAT}
+        requests = [asyncio.create_task(client.post("/train/rollout", json=step, headers=AUTH)) for _ in range(2)]
+        await until(lambda: fake.events.count("read") == 3)
+        block = {"algo": "gspo", "groups": [{"group_id": key, "turn_counts": [2, 1], "rewards": [1, 0]}]}
+        writer = asyncio.create_task(client.post("/train", json=block, headers=AUTH))
+        await until(state.admission.locked)
+        assert not fake.start.is_set()
+        fake.read.set()
+        assert sorted(r.status_code for r in await asyncio.gather(*requests)) == [200, 409]
+        receipt = (await writer).json()
+        assert receipt["rows"] == 3 and receipt["version"] == 1
+        assert fake.events[-3:] == ["end", "train", "begin"]
+
+    server(scenario)
+
+
+def test_agentic_bad_context_and_model_output_do_not_create_fake_calls(server):
+    async def scenario(client, fake, state):
+        tool = {"type": "function", "function": {"name": "lookup"}}
+        for invalid in [
+            {"messages": []},
+            {"messages": [{"role": "tool", "content": "result"}]},
+            {"messages": [{"role": "user", "content": None}]},
+            {**CHAT, "tools": [{}]},
+            {**CHAT, "prompt": "ambiguous"},
+            {**CHAT, "response_tokens": [42]},
+            {**CHAT, "response_logprobs": [0.0]},
+        ]:
+            response = await client.post("/train/rollout", json=invalid, headers=AUTH)
+            assert response.status_code == 422
+        assert fake.events == ["begin"]
+        state.tokenizer.decode = lambda tokens, **kw: "missing call"
+        response = await client.post("/train/rollout", json={**CHAT, "tools": [tool], "n": 2}, headers=AUTH)
+        group = response.json()
+        assert group["choices"][0]["message"] == {"role": "assistant", "content": "missing call"}
+        step = {"group_id": group["group_id"], "turn": 1, "index": 0, **CHAT}
+        for change in ({"index": 2}, {"index": -1}, {"messages": [{"role": "assistant", "content": "injected"}]}):
+            assert (await client.post("/train/rollout", json={**step, **change}, headers=AUTH)).status_code == 422
+        assert (await client.post("/train/rollout", json=step)).status_code == 401
+        assert fake.events.count("read") == 1
+
+    server(scenario)
+
+
+def test_agentic_tool_response_sentinels_are_excluded_from_loss(server):
+    async def scenario(client, fake, state):
+        tool = {"type": "function", "function": {"name": "lookup"}}
+        pieces = ['<tool_call>{"name":"lookup","arguments":{}}</tool_call>', "<tool_response>", "ignored"]
+        from areno.api.tool_call_parser import get_tool_call_parser
+
+        state.tool_call_parser = get_tool_call_parser("qwen")
+        state.tokenizer.decode = lambda tokens, **kw: "".join(pieces[i] for i in tokens)
+        state.tokenizer.encode = lambda text, **kw: [0] if text == pieces[0] else []
+
+        async def generate(ctx, prompts, n_samples, sampling_params, prompt_features=None):
+            return [
+                RolloutResult(
+                    sequences=[
+                        RolloutSequence(resp_tokens=[0, 1, 2], resp_logprobs=[-0.3, -0.7, -0.4])
+                        for _ in range(n_samples)
+                    ]
+                )
+            ]
+
+        fake.rollout_batch_async = generate
+        response = await client.post("/train/rollout", json={**CHAT, "n": 2, "tools": [tool]}, headers=AUTH)
+        group = response.json()
+        assert group["choices"][0]["finish_reason"] == "tool_calls"
+        block = {"algo": "grpo", "groups": [{"group_id": group["group_id"], "rewards": [0, 1]}]}
+        assert (await client.post("/train", json=block, headers=AUTH)).status_code == 200
+        row = fake.batch[0][0]
+        assert row.tokens == [1, 2, 0, 1, 2]
+        assert row.loss_mask == [False, False, True, False, False]
+
+    server(scenario)

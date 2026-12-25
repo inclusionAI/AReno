@@ -296,6 +296,7 @@ skills = Path(sys.argv[sys.argv.index("--skill") + 1])
 assert skills.is_absolute()
 assert Path(os.environ["ARENO_DATASET_SCRIPT"]) == skills / "areno-rsi-dataset-prepare/scripts/prepare.py"
 assert Path(os.environ["ARENO_EVAL_SCRIPT"]) == skills / "areno-serve-eval/scripts/eval.py"
+assert Path(os.environ["ARENO_SAVE_SCRIPT"]) == skills / "areno-serve-save/scripts/save.py"
 assert Path(os.environ["ARENO_EVAL_LOG"]) == agent.parent / "eval-results.jsonl"
 assert (skills / "areno-debug-runtime/SKILL.md").is_file()
 assert Path(os.environ["SKILL_DIR"]) == skills / "areno-serve-train"
@@ -432,8 +433,17 @@ if b"apply update" in prompt:
     )
     assert "If results fall short" in instructions and "by_category" in instructions
     assert "Before the first update" in instructions and "fixed held-out set" in instructions
+    assert "v0 is your pre-training baseline" in instructions and "baseline_score even when zero" in instructions
+    assert "in this session" in instructions and "train --file block.json" in instructions
+    assert "GRPO or GSPO" in instructions and "For SFT only" in instructions
+    assert "messages and tools with POST /train/rollout" in instructions
+    assert "judge the full assistant message" in instructions
+    assert 'python3 "$ARENO_EVAL_SCRIPT" --infer eval.jsonl' in instructions
+    assert "tools_sent" in instructions and "choice.message.tool_calls" in instructions
     assert 'python3 "$ARENO_EVAL_SCRIPT" eval.jsonl' in instructions and "POST /save" in instructions
-    assert positions[1] < instructions.index("POST /train") < instructions.index("After every update")
+    assert "skills are independent" in instructions and "in any order" in instructions
+    assert "Training never triggers evaluation" in instructions
+    assert "After every update, explicitly call areno-serve-eval" in instructions
     assert "unchanged scoring and decoding settings" in instructions
     assert "Omit the Bash timeout" in instructions
     assert "compare with the baseline and previous version" in instructions
@@ -442,11 +452,7 @@ if b"apply update" in prompt:
     assert state["version"] == int(applied)
     if applied and mode in {"print", "pipe"}:
         assert "Held-out scores: v0=0.0000, v1=0.5000" in output
-        assert "no areno-serve-eval result" not in result.stderr
-    elif applied:
-        assert "no areno-serve-eval result for version(s) 0, 1" in result.stderr
-    else:
-        assert "no areno-serve-eval result" not in result.stderr
+    assert "no areno-serve-eval result" not in result.stderr
     assert not list(tmp_path.rglob("injected"))
     with pytest.raises(ProcessLookupError):
         os.kill(state["pid"], 0)
