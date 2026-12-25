@@ -79,11 +79,27 @@ def check_runtime(*, verbose: bool = False) -> bool:
         return False
 
     if _is_mlx_platform(report):
-        click.echo("AReno ready | MLX | Metal")
+        device = "Apple Silicon (MLX)"
+        summary = "MLX | Metal"
     elif "npu" in report:
-        click.echo(f"AReno ready | Ascend NPU | devices={report['npu']['device_count']}")
+        count = report["npu"]["device_count"]
+        device = "Ascend NPU" if count == 1 else f"{count} Ascend NPUs"
+        summary = f"Ascend NPU | devices={count}"
     else:
-        click.echo(f"AReno ready | {report['gpus'][0]['name']} | CUDA {report['torch']['cuda_build']}")
+        gpu = report["gpus"][0]["name"]
+        cuda = report["torch"]["cuda_build"]
+        device = f"{gpu} (CUDA {cuda})"
+        summary = f"{gpu} | CUDA {cuda}"
+
+    if sys.stdout.isatty():
+        click.echo(f"✓ AReno is ready on {device}")
+        click.echo()
+        click.echo("Next steps")
+        click.echo("  Train       areno train --help")
+        click.echo("  Serve       areno serve --help")
+        click.echo("  Dashboard   areno dashboard --start")
+    else:
+        click.echo(f"AReno ready | {summary}")
     return True
 
 

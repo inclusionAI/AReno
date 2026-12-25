@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import tempfile
 import types
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from click.testing import CliRunner
@@ -80,7 +82,42 @@ def _mlx_report(tmp_path: str) -> dict:
     return report
 
 
+def _terminal_check(report: dict, *, verbose: bool = False) -> tuple[bool, str]:
+    with (
+        redirect_stdout(io.StringIO()) as output,
+        patch.object(output, "isatty", return_value=True),
+        patch.object(diagnostics, "collect_env", return_value=report),
+    ):
+        ready = diagnostics.check_runtime(verbose=verbose)
+    return ready, output.getvalue()
+
+
 class CliDiagnosticsTest(unittest.TestCase):
+    def test_terminal_check_suggests_next_steps_only_when_ready(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = _mlx_report(tmp)
+            ready, output = _terminal_check(report)
+            self.assertTrue(ready)
+            self.assertEqual(
+                output,
+                "✓ AReno is ready on Apple Silicon (MLX)\n\n"
+                "Next steps\n"
+                "  Train       areno train --help\n"
+                "  Serve       areno serve --help\n"
+                "  Dashboard   areno dashboard --start\n",
+            )
+
+            ready, verbose = _terminal_check(report, verbose=True)
+            self.assertTrue(ready)
+            self.assertIn("OK   MLX Metal availability", verbose)
+            self.assertNotIn("Next steps", verbose)
+
+            report["metal"]["available"] = False
+            ready, failed = _terminal_check(report)
+            self.assertFalse(ready)
+            self.assertIn("FAIL  MLX Metal availability", failed)
+            self.assertNotIn("Next steps", failed)
+
     def test_npu_collection_never_probes_cuda(self):
         torch = types.SimpleNamespace(npu=types.SimpleNamespace(is_available=lambda: True, device_count=lambda: 2))
         with (
@@ -109,6 +146,7 @@ class CliDiagnosticsTest(unittest.TestCase):
                 result = CliRunner().invoke(main, ["check"])
                 self.assertEqual(result.exit_code, 0, result.output)
                 self.assertEqual(result.output, "AReno ready | Ascend NPU | devices=1\n")
+                self.assertIn("✓ AReno is ready on Ascend NPU", _terminal_check(report)[1])
                 verbose = CliRunner().invoke(main, ["check", "-v"])
                 self.assertEqual(verbose.exit_code, 0, verbose.output)
                 self.assertIn("NPU availability", verbose.output)
@@ -319,6 +357,7 @@ class CliDiagnosticsTest(unittest.TestCase):
             with patch.object(diagnostics, "collect_env", return_value=report):
                 result = CliRunner().invoke(diagnostics.check_command)
                 verbose = CliRunner().invoke(diagnostics.check_command, ["--verbose"])
+                self.assertIn("✓ AReno is ready on NVIDIA H100 (CUDA 12.4)", _terminal_check(report)[1])
 
         self.assertEqual(result.exit_code, 0)
         self.assertEqual(result.output, "AReno ready | NVIDIA H100 | CUDA 12.4\n")

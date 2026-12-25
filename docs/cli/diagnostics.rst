@@ -45,26 +45,29 @@ On Linux, the CUDA report includes:
 areno check
 -----------
 
-``areno check`` validates whether the machine is ready to run AReno training
-and serving. It classifies each check as ``OK``, ``WARN``, or ``FAIL`` and
-prints concrete next steps for failures.
+``areno check`` verifies the prerequisites for training and serving. When the
+checks pass in a terminal, AReno shows the detected backend and suggests
+commands you can run next.
 
 .. code-block:: bash
 
    areno check
 
-Example output:
+On Apple Silicon, a successful check looks like this.
 
 .. code-block:: text
 
-   AReno check: not ready
+   ✓ AReno is ready on Apple Silicon (MLX)
 
-   OK   Python >= 3.10
-        found 3.11.8
-   OK   PyTorch CUDA build
-        torch.version.cuda=12.4
-   OK   CUDA_HOME
-        not set (not required for runtime; areno_accel imports)
+   Next steps
+     Train       areno train --help
+     Serve       areno serve --help
+     Dashboard   areno dashboard --start
+
+Piping or redirecting output keeps the compact readiness summary without
+the command suggestions. If a required check fails, AReno prints the problem
+and how to fix it. Run ``areno check -v`` to see every ``OK``, ``WARN``, and
+``FAIL`` result.
 
 ``CUDA_HOME`` and ``nvcc`` are only warnings when AReno needs to build its CUDA
 extension. If the installed ``areno_accel`` extension imports successfully,
