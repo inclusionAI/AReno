@@ -108,8 +108,11 @@ class CliDiagnosticsTest(unittest.TestCase):
             with patch.object(diagnostics, "collect_env", return_value=report):
                 result = CliRunner().invoke(main, ["check"])
                 self.assertEqual(result.exit_code, 0, result.output)
-                self.assertIn("NPU availability", result.output)
-                self.assertNotIn("CUDA", result.output)
+                self.assertEqual(result.output, "AReno ready | Ascend NPU | devices=1\n")
+                verbose = CliRunner().invoke(main, ["check", "-v"])
+                self.assertEqual(verbose.exit_code, 0, verbose.output)
+                self.assertIn("NPU availability", verbose.output)
+                self.assertNotIn("CUDA", verbose.output)
                 env = CliRunner().invoke(main, ["env"])
                 self.assertEqual(env.exit_code, 0, env.output)
                 self.assertIn("Backend: NPU", env.output)
@@ -127,8 +130,7 @@ class CliDiagnosticsTest(unittest.TestCase):
                     with patch.object(diagnostics, "collect_env", return_value=report):
                         result = CliRunner().invoke(diagnostics.check_command)
                     self.assertEqual(result.exit_code, 0, result.output)
-                    self.assertIn("AReno check: ready", result.output)
-                    self.assertIn("OK   MLX Metal availability", result.output)
+                    self.assertEqual(result.output, "AReno ready | MLX | Metal\n")
                     for text in ("CUDA", "PyTorch", "NVIDIA", "nvcc", "areno_accel", "flash", "ARENO_BUILD_EXT"):
                         self.assertNotIn(text, result.output)
 
@@ -141,7 +143,7 @@ class CliDiagnosticsTest(unittest.TestCase):
                     with patch.object(diagnostics, "collect_env", return_value=report):
                         result = CliRunner().invoke(diagnostics.check_command)
                     self.assertEqual(result.exit_code, 1)
-                    self.assertIn(f"FAIL {name} import", result.output)
+                    self.assertIn(f"FAIL  {name} import", result.output)
                     self.assertIn("ImportError: broken dependency", result.output)
                     self.assertIn("bash scripts/install.sh", result.output)
                     self.assertNotIn("CUDA", result.output)
@@ -153,8 +155,8 @@ class CliDiagnosticsTest(unittest.TestCase):
             with patch.object(diagnostics, "collect_env", return_value=report):
                 result = CliRunner().invoke(diagnostics.check_command)
         self.assertEqual(result.exit_code, 0)
-        self.assertIn("WARN mlx_vlm import", result.output)
-        self.assertIn("multimodal", result.output)
+        self.assertIn("WARN  mlx_vlm import — ImportError: missing mlx_vlm", result.output)
+        self.assertIn("AReno ready | MLX | Metal", result.output)
 
     def test_mlx_metal_unavailable_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -163,7 +165,8 @@ class CliDiagnosticsTest(unittest.TestCase):
             with patch.object(diagnostics, "collect_env", return_value=report):
                 result = CliRunner().invoke(diagnostics.check_command)
         self.assertEqual(result.exit_code, 1)
-        self.assertIn("FAIL MLX Metal availability", result.output)
+        self.assertIn("FAIL  MLX Metal availability", result.output)
+        self.assertNotIn("AReno ready", result.output)
 
     def test_intel_mac_is_not_supported(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -172,7 +175,7 @@ class CliDiagnosticsTest(unittest.TestCase):
             with patch.object(diagnostics, "collect_env", return_value=report):
                 result = CliRunner().invoke(diagnostics.check_command)
         self.assertEqual(result.exit_code, 1)
-        self.assertIn("FAIL Supported platform", result.output)
+        self.assertIn("FAIL  Supported platform", result.output)
         self.assertIn("native arm64 Python", result.output)
 
     def test_collect_mlx_env_never_probes_cuda(self):
@@ -294,27 +297,37 @@ class CliDiagnosticsTest(unittest.TestCase):
             report["dependencies"]["areno_accel"]["error"] = "ModuleNotFoundError: missing extension"
             with patch.object(diagnostics, "collect_env", return_value=report):
                 result = CliRunner().invoke(diagnostics.check_command)
+                verbose = CliRunner().invoke(diagnostics.check_command, ["-v"])
 
         self.assertEqual(result.exit_code, 1)
-        self.assertIn("AReno check: not ready", result.output)
-        self.assertIn("WARN CUDA_HOME", result.output)
-        self.assertIn("WARN nvcc", result.output)
-        self.assertIn("export CUDA_HOME=/usr/local/cuda", result.output)
-        self.assertIn("FAIL areno_accel import", result.output)
+        self.assertNotIn("AReno ready", result.output)
+        self.assertIn("FAIL  areno_accel import — ModuleNotFoundError: missing extension", result.output)
+        self.assertIn("Reinstall AReno from source", result.output)
+        self.assertEqual(verbose.exit_code, 1)
+        self.assertIn("AReno check: not ready", verbose.output)
+        self.assertIn("WARN CUDA_HOME", verbose.output)
+        self.assertIn("WARN nvcc", verbose.output)
+        self.assertIn("export CUDA_HOME=/usr/local/cuda", verbose.output)
+        self.assertIn("FAIL areno_accel import", verbose.output)
 
     def test_cuda_toolkit_is_optional_when_runtime_extension_imports(self):
         with tempfile.TemporaryDirectory() as tmp:
             report = _ready_report(tmp)
             report["cuda"]["cuda_home"] = None
             report["cuda"]["nvcc"] = {"path": None, "version": None}
+            report["dependencies"]["flash_attn"].update(imported=False, version=None, error="missing flash_attn")
             with patch.object(diagnostics, "collect_env", return_value=report):
                 result = CliRunner().invoke(diagnostics.check_command)
+                verbose = CliRunner().invoke(diagnostics.check_command, ["--verbose"])
 
         self.assertEqual(result.exit_code, 0)
-        self.assertIn("AReno check: ready", result.output)
-        self.assertIn("OK   CUDA_HOME", result.output)
-        self.assertIn("not required for runtime", result.output)
-        self.assertIn("OK   nvcc", result.output)
+        self.assertEqual(result.output, "AReno ready | NVIDIA H100 | CUDA 12.4\n")
+        self.assertEqual(verbose.exit_code, 0, verbose.output)
+        self.assertIn("AReno check: ready", verbose.output)
+        self.assertIn("WARN flash_attn import", verbose.output)
+        self.assertIn("OK   CUDA_HOME", verbose.output)
+        self.assertIn("not required for runtime", verbose.output)
+        self.assertIn("OK   nvcc", verbose.output)
 
     def test_check_reports_build_ext_disabled_runtime_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -326,7 +339,7 @@ class CliDiagnosticsTest(unittest.TestCase):
                 result = CliRunner().invoke(diagnostics.check_command)
 
         self.assertEqual(result.exit_code, 1)
-        self.assertIn("FAIL ARENO_BUILD_EXT", result.output)
+        self.assertIn("FAIL  ARENO_BUILD_EXT", result.output)
         self.assertIn("ARENO_BUILD_EXT=0 skipped the runtime CUDA extension", result.output)
         self.assertIn("Reinstall without ARENO_BUILD_EXT=0", result.output)
 

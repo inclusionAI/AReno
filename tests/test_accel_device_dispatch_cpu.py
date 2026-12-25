@@ -294,6 +294,29 @@ def test_all_adam_native_entries_select_the_parameter_device(monkeypatch, native
         getattr(optimizer, name)(*args, **kwargs)
 
 
+@pytest.mark.parametrize(
+    "major,kib,dim,expected",
+    [
+        (7, 64, 128, (64, 64, 32)),
+        (7, 64, 192, (32, 32, None)),
+        (7, 64, 256, (32, 32, None)),
+        (7, 64, 512, (16, 16, None)),
+        (8, 95, 512, (16, 16, None)),
+        (8, 96, 512, (16, 16, 16)),
+        (8, 96, 192, (32, 32, 16)),  # Triton pads the head to 256.
+        (8, 128, 192, (64, 64, 32)),
+        (8, 163, 256, (64, 64, 32)),
+        (9, 227, 256, (32, 64, 32)),
+        (9, 227, 512, (16, 32, 16)),
+    ],
+)
+def test_native_attention_tiles_cpu(monkeypatch, major, kib, dim, expected):
+    from areno.accel.kernels import attention_tiles
+
+    monkeypatch.setattr(attention_tiles, "_device_limits", lambda device: (major, kib * 1024))
+    assert attention_tiles.native_attention_tiles(torch.device("cuda:1"), dim) == expected
+
+
 def test_npu_training_attention_uses_the_shared_native_wrapper(monkeypatch, native_tensors):
     from areno.accel.npu import attention
     from areno.engine.layers.attention_backend.train import FlashAttnTrainAttentionBackend

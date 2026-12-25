@@ -427,7 +427,8 @@ def test_qwen35_image_grid_builds_expected_mrope_positions():
     assert position_ids[:, -2:].tolist() == [[9, 10], [9, 10], [9, 10]]
 
 
-def test_qwen35_mrope_selects_axes_before_repeating_half_dim_cache():
+@pytest.mark.parametrize("interleaved,axes", [(True, [0, 1, 2, 0]), (False, [0, 0, 1, 2])])
+def test_qwen35_mrope_selects_axes_before_repeating_frequencies(interleaved: bool, axes: list[int]) -> None:
     rope = PartialRotaryEmbedding(
         head_dim=8,
         max_position=8,
@@ -435,26 +436,19 @@ def test_qwen35_mrope_selects_axes_before_repeating_half_dim_cache():
         partial_rotary_factor=1.0,
         is_neox_style=True,
         mrope_section=(2, 1, 1),
-        mrope_interleaved=True,
+        mrope_interleaved=interleaved,
     )
     position_ids = torch.tensor([[[1, 2]], [[3, 4]], [[5, 6]]], dtype=torch.long)
 
     cos, sin = rope._cos_sin(position_ids, torch.float32)
+    assert sum(buffer.numel() for buffer in rope.buffers()) <= rope.rope_dim // 2
 
-    half_dim = rope.rope_dim // 2
-    expected_half_cos = rope.cos_cached[:, :half_dim][position_ids]
-    expected_half_sin = rope.sin_cached[:, :half_dim][position_ids]
-    expected_cos = expected_half_cos[0].clone()
-    expected_sin = expected_half_sin[0].clone()
-    expected_cos[..., 1:3:3] = expected_half_cos[1, ..., 1:3:3]
-    expected_sin[..., 1:3:3] = expected_half_sin[1, ..., 1:3:3]
-    expected_cos[..., 2:3:3] = expected_half_cos[2, ..., 2:3:3]
-    expected_sin[..., 2:3:3] = expected_half_sin[2, ..., 2:3:3]
-    expected_cos = torch.cat((expected_cos, expected_cos), dim=-1).unsqueeze(2)
-    expected_sin = torch.cat((expected_sin, expected_sin), dim=-1).unsqueeze(2)
-
-    assert torch.equal(cos, expected_cos)
-    assert torch.equal(sin, expected_sin)
+    # Pick the expected time, height or width coordinate for each frequency.
+    positions = position_ids[axes].permute(1, 2, 0)
+    angles = positions * torch.tensor([1.0, 0.1, 0.01, 0.001])
+    angles = torch.cat((angles, angles), dim=-1).unsqueeze(2)
+    assert torch.equal(cos, angles.cos())
+    assert torch.equal(sin, angles.sin())
 
 
 def test_sft_encoded_multimodal_row_expands_image_tokens():

@@ -115,9 +115,11 @@ def catalog(root: Path = ROOT) -> dict:
             fields = {kw.arg: literal(kw.value) for kw in node.keywords}
             if isinstance(fields.get("name"), str):
                 algorithms.append(dict(id=fields["name"], rollout=fields.get("requires_rollout", False)))
-    # Checkpoint suggestions are examples in this checkout, never a second model registry.
+    # Wheels have the model presets, but omit the checkout's README and docs.
     references = set()
     for file in [root / "README.md", *sorted((root / "docs").rglob("*.rst"))]:
+        if not file.is_file():
+            continue
         references.update(
             re.findall(r"(?<![\w/])(?:Qwen|google|meta-llama|allenai|openbmb|inclusionAI)/[\w.\-]+", file.read_text())
         )
@@ -130,12 +132,16 @@ def catalog(root: Path = ROOT) -> dict:
                 help="Model repositories use Hugging Face. Dataset sources are configured separately.",
             )
     try:
-        revision = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True, timeout=5).strip()
+        revision = subprocess.check_output(
+            ["git", "-C", str(root), "rev-parse", "HEAD"], text=True, timeout=5, stderr=subprocess.DEVNULL
+        ).strip()
     except (OSError, subprocess.SubprocessError):
         revision = "source checkout"
     fingerprint = hashlib.sha256((root / "areno/cli/train.py").read_bytes()).hexdigest()[:12]
-    workflow = (root / ".github/workflows/create-docker-image.yml").read_text()
-    image_name = re.search(r'image_name:.*?default: "([^"]+)"', workflow, re.S).group(1)
+    workflow = root / ".github/workflows/create-docker-image.yml"
+    image_name = "areno"
+    if workflow.is_file():
+        image_name = re.search(r'image_name:.*?default: "([^"]+)"', workflow.read_text(), re.S).group(1)
     return dict(
         models=models,
         checkpoints=sorted(references | {model["checkpoint"] for model in models if model["checkpoint"]}),

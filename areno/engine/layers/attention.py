@@ -105,8 +105,7 @@ class CausalSelfAttention(nn.Module):
             q = self.q_norm(q)
         if self.k_norm is not None:
             k = self.k_norm(k)
-        # Rotary embedding is applied on the head dim using position-indexed
-        # cos/sin tables; positions are broadcast across heads.
+        # RoPE uses the supplied positions, broadcast across attention heads.
         q, k = self.apply_rotary(q, k, position_ids, train_meta, infer_meta)
 
         # Presence of infer_meta selects the paged KV-cache backend; otherwise

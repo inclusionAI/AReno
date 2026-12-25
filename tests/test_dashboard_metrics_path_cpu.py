@@ -4,6 +4,8 @@ from unittest.mock import patch
 
 import pytest
 
+from areno.api import dashboard
+from areno.dashboard import server
 from areno.dashboard.server import (
     DashboardState,
     Job,
@@ -55,6 +57,42 @@ def test_job_cwd_round_trips_through_dashboard_state(tmp_path: Path):
     restored = Job.from_json(job.to_json())
 
     assert restored.cwd == str(tmp_path)
+
+
+def test_get_job_selects_latest_training_run_by_metrics_dir(tmp_path: Path, monkeypatch):
+    common = {"kind": "train", "cwd": str(tmp_path), "metrics_dir": "run/metrics"}
+    entries = [
+        {**common, "pid": 12341, "created_at": 101.1},
+        {**common, "pid": 12342, "created_at": 101.2},
+        {**common, "pid": 12343, "created_at": 101.3, "kind": "serve"},
+    ]
+    monkeypatch.setattr(server, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(server, "registered_job_items", lambda: entries)
+    monkeypatch.setattr(server, "pid_is_running", lambda pid: False)
+    state = DashboardState()
+    with patch.object(server, "modal_flow", side_effect=ImportError):
+        jobs = state.list_jobs()
+
+    with patch.object(dashboard, "_get", return_value={"jobs": jobs}):
+        job = dashboard.get_job(tmp_path / "run/metrics", port=8766)
+        assert state.jobs[job.id].pid == 12342
+        assert job.port == 8766
+        with pytest.raises(LookupError, match="No AReno training job"):
+            dashboard.get_job(tmp_path / "other")
+
+
+def test_dashboard_job_reads_series_and_latest_values():
+    job = dashboard.DashboardJob("selected", 8766)
+    points = [{"step": 0, "value": 1.0}, {"step": 1, "value": 0.7}]
+    with patch.object(dashboard, "_get", return_value={"points": points}) as fetch:
+        assert job.metric("train/loss", expected_steps=2) == {0: 1.0, 1: 0.7}
+        fetch.assert_called_once_with(8766, "/selected/metric?name=train%2Floss")
+        with pytest.raises(ValueError, match="Expected 3 steps"):
+            job.metric("train/loss", expected_steps=3)
+    metrics = [{"name": "train/loss", "latest_value": 0.7}]
+    with patch.object(dashboard, "_get", return_value={"metrics": metrics}) as fetch:
+        assert job.latest() == {"train/loss": 0.7}
+        fetch.assert_called_once_with(8766, "/selected/metrics")
 
 
 def test_metric_updates_latest_job_perf_signal():
