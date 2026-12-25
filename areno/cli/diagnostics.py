@@ -63,10 +63,15 @@ def check_runtime(*, verbose: bool = False) -> bool:
 
     report = collect_env()
     results = run_checks(report)
-    failed = any(result.status == "FAIL" for result in results)
+    failure = next((result for result in results if result.status == "FAIL"), None)
     if verbose:
-        _print_detailed_checks(results, failed)
-        return not failed
+        _print_detailed_checks(results, failure is not None)
+        return failure is None
+
+    if sys.stdout.isatty():
+        warnings = [r for r in results if r.status == "WARN" and r.name != "flash_attn import"]
+        _print_terminal_checks(report, failure, warnings)
+        return failure is None
 
     for result in results:
         if result.status == "FAIL":
@@ -75,32 +80,101 @@ def check_runtime(*, verbose: bool = False) -> bool:
                 click.echo(result.next_step)
         elif result.status == "WARN" and result.name != "flash_attn import":
             click.echo(f"WARN  {result.name} — {result.detail}")
-    if failed:
+    if failure:
         return False
 
     if _is_mlx_platform(report):
-        device = "Apple Silicon (MLX)"
         summary = "MLX | Metal"
     elif "npu" in report:
+        summary = f"Ascend NPU | devices={report['npu']['device_count']}"
+    else:
+        summary = f"{report['gpus'][0]['name']} | CUDA {report['torch']['cuda_build']}"
+    click.echo(f"AReno ready | {summary}")
+    return True
+
+
+def _terminal_runtime(report: dict[str, Any]) -> tuple[str, str]:
+    if _is_mlx_platform(report):
+        version = report["dependencies"]["mlx"].get("version")
+        return "Apple Silicon · MLX" + (f" {version}" if version else ""), "Metal available"
+    if "npu" in report:
         count = report["npu"]["device_count"]
         device = "Ascend NPU" if count == 1 else f"{count} Ascend NPUs"
-        summary = f"Ascend NPU | devices={count}"
-    else:
-        gpu = report["gpus"][0]["name"]
-        cuda = report["torch"]["cuda_build"]
-        device = f"{gpu} (CUDA {cuda})"
-        summary = f"{gpu} | CUDA {cuda}"
+        return device, "PyTorch and NPU extension loaded"
+    torch = report["torch"]
+    return (
+        f"{report['gpus'][0]['name']} · CUDA {torch['cuda_build']}",
+        f"PyTorch {torch['version']} · CUDA extension loaded",
+    )
 
-    if sys.stdout.isatty():
-        click.echo(f"✓ AReno is ready on {device}")
-        click.echo()
-        click.echo("Next steps")
-        click.echo("  Train       areno train --help")
-        click.echo("  Serve       areno serve --help")
-        click.echo("  Dashboard   areno dashboard --start")
+
+def _terminal_remedy(result: CheckResult) -> list[str]:
+    module = result.name.removesuffix(" import")
+    # A missing transitive dependency or a broken native library needs a different fix.
+    if module in {"mlx", "mlx_lm", "mlx_vlm"} and result.detail == f"ModuleNotFoundError: No module named '{module}'":
+        package = module.replace("_", "-")
+        try:
+            requirements = importlib_metadata.requires("areno") or []
+        except importlib_metadata.PackageNotFoundError:
+            requirements = []
+        spec = next((req.partition(";")[0].strip() for req in requirements if req.startswith(f"{package}>=")), package)
+        if module == "mlx_vlm":
+            lines = ["Image input needs mlx-vlm.", click.style("To enable it, run", bold=True)]
+        else:
+            lines = [
+                f"The active environment is missing {package}.",
+                "",
+                click.style("Install it and check again", bold=True),
+            ]
+        return [*lines, click.style(f"  python -m pip install '{spec}'", fg="cyan")]
+
+    if result.name == "MLX Metal availability":
+        problem = "MLX cannot access Metal."
+    elif result.name == "torch.cuda.is_available()":
+        problem = "PyTorch cannot access a CUDA device."
+    elif result.name == "hf_cache writable":
+        return [f"Cannot write to the model cache at {result.detail}", "Set HF_HUB_CACHE to a writable directory."]
+    elif result.name == "metrics_log_dir writable":
+        return [f"Cannot write metrics to {result.detail}", "Check the log directory and its permissions."]
     else:
-        click.echo(f"AReno ready | {summary}")
-    return True
+        problem = f"{result.name} — {result.detail}"
+    return [problem, result.next_step]
+
+
+def _print_terminal_checks(report: dict[str, Any], failure: CheckResult | None, warnings: list[CheckResult]) -> None:
+    # Show the first blocker before any downstream failures. The full report retains every check.
+    if failure:
+        lines = [click.style("✗ AReno setup is incomplete", fg="red", bold=True), "", *_terminal_remedy(failure)]
+    else:
+        if warnings:
+            text_only = any(r.name == "mlx_vlm import" for r in warnings)
+            title = "⚠ AReno is ready for text models" if text_only else "⚠ AReno is ready with warnings"
+            lines = [click.style(title, fg="yellow", bold=True), ""]
+        else:
+            version = report["areno"]["version"]
+            name = f"AReno v{version}" if version else "AReno"
+            lines = [click.style(f"{name} is ready! 🎉", fg="green", bold=True), ""]
+
+        tick = click.style("✓", fg="green")
+        lines.extend(f"{tick} {detail}" for detail in _terminal_runtime(report))
+        if warnings:
+            for warning in warnings:
+                lines.extend(["", *_terminal_remedy(warning)])
+        else:
+            lines.extend(
+                [
+                    f"{tick} Cache and logs writable",
+                    "",
+                    click.style("Get started with your first local training", bold=True),
+                    click.style("  https://asystem-ai.io/docs/areno/getting-started/quickstart.html", fg="cyan"),
+                ]
+            )
+
+    if failure or warnings:
+        lines.append(click.style("  areno check", fg="cyan"))
+    lines.extend(["", click.style("Run `areno check -v` for detailed diagnostics.", dim=True)])
+    no_color = os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb"
+    click.echo("\n".join(lines), color=False if no_color else None)
 
 
 def _print_detailed_checks(results: list[CheckResult], failed: bool) -> None:

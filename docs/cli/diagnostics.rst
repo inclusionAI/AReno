@@ -46,8 +46,8 @@ areno check
 -----------
 
 ``areno check`` verifies the prerequisites for training and serving. When the
-checks pass in a terminal, AReno shows the detected backend and suggests
-commands you can run next.
+checks pass in a terminal, AReno shows the detected backend and links to
+the :doc:`training quickstart </getting-started/quickstart>`.
 
 .. code-block:: bash
 
@@ -57,17 +57,25 @@ On Apple Silicon, a successful check looks like this.
 
 .. code-block:: text
 
-   ✓ AReno is ready on Apple Silicon (MLX)
+   AReno v0.13.0 is ready! 🎉
 
-   Next steps
-     Train       areno train --help
-     Serve       areno serve --help
-     Dashboard   areno dashboard --start
+   ✓ Apple Silicon · MLX 0.32.3
+   ✓ Metal available
+   ✓ Cache and logs writable
 
-Piping or redirecting output keeps the compact readiness summary without
-the command suggestions. If a required check fails, AReno prints the problem
-and how to fix it. Run ``areno check -v`` to see every ``OK``, ``WARN``, and
-``FAIL`` result.
+   Get started with your first local training
+     https://asystem-ai.io/docs/areno/getting-started/quickstart.html
+
+   Run `areno check -v` for detailed diagnostics.
+
+The version numbers reflect the installed packages. If only ``mlx-vlm`` is
+missing, AReno reports that text models are ready and shows how to enable
+image input. If a required check fails, AReno shows the first blocker and
+how to fix it. Run ``areno check`` again after applying the fix.
+
+Use ``areno check -v`` for every ``OK``, ``WARN``, and ``FAIL`` result. Piped or
+redirected output keeps the compact format, such as ``AReno ready | MLX | Metal``
+on a working Apple Silicon setup.
 
 ``CUDA_HOME`` and ``nvcc`` are only warnings when AReno needs to build its CUDA
 extension. If the installed ``areno_accel`` extension imports successfully,

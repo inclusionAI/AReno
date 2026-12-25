@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import tempfile
 import types
@@ -83,9 +84,10 @@ def _mlx_report(tmp_path: str) -> dict:
     return report
 
 
-def _terminal_check(report: dict, *, verbose: bool = False) -> tuple[bool, str]:
+def _terminal_check(report: dict, *, verbose: bool = False, color: bool = False) -> tuple[bool, str]:
     with (
         redirect_stdout(io.StringIO()) as output,
+        patch.dict(os.environ, {"NO_COLOR": "" if color else "1", "TERM": "xterm"}),
         patch.object(output, "isatty", return_value=True),
         patch.object(diagnostics, "collect_env", return_value=report),
     ):
@@ -94,30 +96,88 @@ def _terminal_check(report: dict, *, verbose: bool = False) -> tuple[bool, str]:
 
 
 class CliDiagnosticsTest(unittest.TestCase):
-    def test_terminal_check_suggests_next_steps_only_when_ready(self):
+    def test_terminal_check_links_to_training_quickstart_only_when_ready(self):
         with tempfile.TemporaryDirectory() as tmp:
             report = _mlx_report(tmp)
             ready, output = _terminal_check(report)
             self.assertTrue(ready)
             self.assertEqual(
                 output,
-                "✓ AReno is ready on Apple Silicon (MLX)\n\n"
-                "Next steps\n"
-                "  Train       areno train --help\n"
-                "  Serve       areno serve --help\n"
-                "  Dashboard   areno dashboard --start\n",
+                "AReno v0.1.0 is ready! 🎉\n\n"
+                "✓ Apple Silicon · MLX 1.0\n"
+                "✓ Metal available\n"
+                "✓ Cache and logs writable\n\n"
+                "Get started with your first local training\n"
+                "  https://asystem-ai.io/docs/areno/getting-started/quickstart.html\n\n"
+                "Run `areno check -v` for detailed diagnostics.\n",
             )
+            self.assertIn("\x1b[", _terminal_check(report, color=True)[1])
 
             ready, verbose = _terminal_check(report, verbose=True)
             self.assertTrue(ready)
             self.assertIn("OK   MLX Metal availability", verbose)
-            self.assertNotIn("Next steps", verbose)
+            self.assertNotIn("quickstart.html", verbose)
+            self.assertNotIn("areno check -v", verbose)
 
             report["metal"]["available"] = False
             ready, failed = _terminal_check(report)
             self.assertFalse(ready)
-            self.assertIn("FAIL  MLX Metal availability", failed)
-            self.assertNotIn("Next steps", failed)
+            self.assertIn("✗ AReno setup is incomplete", failed)
+            self.assertIn("Metal-enabled MLX", failed)
+            self.assertNotIn("quickstart.html", failed)
+            self.assertNotIn("✓ Metal available", failed)
+
+    def test_terminal_mlx_gives_targeted_fixes_for_missing_packages(self):
+        requirements = (Path(__file__).resolve().parents[1] / "requirements" / "default.txt").read_text().splitlines()
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(diagnostics.importlib_metadata, "requires", return_value=requirements),
+        ):
+            report = _mlx_report(tmp)
+            report["dependencies"]["mlx_vlm"].update(
+                imported=False, version=None, error="ModuleNotFoundError: No module named 'mlx_vlm'"
+            )
+            ready, warning = _terminal_check(report)
+            self.assertTrue(ready)
+            self.assertIn("⚠ AReno is ready for text models", warning)
+            self.assertIn("Image input needs mlx-vlm.", warning)
+            self.assertNotIn("quickstart.html", warning)
+            self.assertIn("python -m pip install 'mlx-vlm>=0.6.14'\n  areno check", warning)
+            self.assertTrue(warning.endswith("Run `areno check -v` for detailed diagnostics.\n"))
+            self.assertNotIn("ModuleNotFoundError", warning)
+            self.assertNotIn("🎉", warning)
+
+            report["dependencies"]["mlx_lm"].update(
+                imported=False, version=None, error="ModuleNotFoundError: No module named 'mlx_lm'"
+            )
+            ready, failure = _terminal_check(report)
+            self.assertFalse(ready)
+            self.assertIn("The active environment is missing mlx-lm.", failure)
+            self.assertIn("python -m pip install 'mlx-lm>=0.31.3'\n  areno check", failure)
+            self.assertTrue(failure.endswith("Run `areno check -v` for detailed diagnostics.\n"))
+            self.assertNotIn("mlx-vlm", failure)
+            self.assertNotIn("areno train", failure)
+
+            report["dependencies"]["mlx_lm"].update(version="1.0", error="ImportError: broken dependency")
+            ready, failure = _terminal_check(report)
+            self.assertFalse(ready)
+            self.assertIn("broken dependency", failure)
+            self.assertNotIn("pip install", failure)
+
+    def test_terminal_storage_warning_and_unknown_version(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.NamedTemporaryFile() as cache:
+            report = _mlx_report(tmp)
+            report["areno"]["version"] = None
+            report["dependencies"]["mlx"]["version"] = None
+            self.assertIn("AReno is ready! 🎉", _terminal_check(report)[1])
+            report["paths"]["hf_cache"] = cache.name
+            ready, warning = _terminal_check(report)
+            self.assertTrue(ready)
+            self.assertIn("⚠", warning)
+            self.assertIn(cache.name, warning)
+            self.assertIn("HF_HUB_CACHE", warning)
+            self.assertNotIn("Cache and logs writable", warning)
+            self.assertNotIn("None", warning)
 
     def test_npu_collection_never_probes_cuda(self):
         torch = types.SimpleNamespace(npu=types.SimpleNamespace(is_available=lambda: True, device_count=lambda: 2))
@@ -147,7 +207,7 @@ class CliDiagnosticsTest(unittest.TestCase):
                 result = CliRunner().invoke(main, ["check"])
                 self.assertEqual(result.exit_code, 0, result.output)
                 self.assertEqual(result.output, "AReno ready | Ascend NPU | devices=1\n")
-                self.assertIn("✓ AReno is ready on Ascend NPU", _terminal_check(report)[1])
+                self.assertIn("✓ Ascend NPU", _terminal_check(report)[1])
                 verbose = CliRunner().invoke(main, ["check", "-v"])
                 self.assertEqual(verbose.exit_code, 0, verbose.output)
                 self.assertIn("NPU availability", verbose.output)
@@ -334,6 +394,10 @@ class CliDiagnosticsTest(unittest.TestCase):
             report["cuda"]["nvcc"] = {"path": None, "version": None}
             report["dependencies"]["areno_accel"]["imported"] = False
             report["dependencies"]["areno_accel"]["error"] = "ModuleNotFoundError: missing extension"
+            ready, terminal = _terminal_check(report)
+            self.assertFalse(ready)
+            self.assertIn("CUDA_VISIBLE_DEVICES", terminal)
+            self.assertNotIn("areno train", terminal)
             with patch.object(diagnostics, "collect_env", return_value=report):
                 result = CliRunner().invoke(diagnostics.check_command)
                 verbose = CliRunner().invoke(diagnostics.check_command, ["-v"])
@@ -358,7 +422,11 @@ class CliDiagnosticsTest(unittest.TestCase):
             with patch.object(diagnostics, "collect_env", return_value=report):
                 result = CliRunner().invoke(diagnostics.check_command)
                 verbose = CliRunner().invoke(diagnostics.check_command, ["--verbose"])
-                self.assertIn("✓ AReno is ready on NVIDIA H100 (CUDA 12.4)", _terminal_check(report)[1])
+                terminal = _terminal_check(report)[1]
+                self.assertIn("✓ NVIDIA H100 · CUDA 12.4", terminal)
+                self.assertIn("✓ PyTorch 2.6.0", terminal)
+                self.assertIn("Get started with your first local training", terminal)
+                self.assertNotIn("flash_attn", terminal)
 
         self.assertEqual(result.exit_code, 0)
         self.assertEqual(result.output, "AReno ready | NVIDIA H100 | CUDA 12.4\n")
