@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -253,6 +254,63 @@ def test_serve_default_model_hub_is_modelscope():
     option = next(param for param in serve_mod.serve_command.params if param.name == "model_hub")
 
     assert option.default == "modelscope"
+
+
+@pytest.mark.parametrize(
+    ("prompt_len", "max_model_len", "max_new_tokens", "expected_max_prompt_len"),
+    [
+        (16, 262144, 1024, serve_mod._DEFAULT_MAX_PROMPT_LEN),
+        (16, 2048, 1024, 1024),
+        (5000, 262144, 1024, 5000),
+    ],
+)
+def test_serve_request_rollout_caps_kv_cache_prompt_budget(
+    prompt_len, max_model_len, max_new_tokens, expected_max_prompt_len
+):
+    captured = {}
+
+    class FakeEngine:
+        async def generate_rollout_async(self, prompts, *, sampling_params, **kwargs):
+            del sampling_params
+            captured.update(kwargs)
+            return SimpleNamespace(
+                response_ids=[[2] for _ in prompts],
+                finish_reason=["stop" for _ in prompts],
+            )
+
+    state = SimpleNamespace(
+        engine=FakeEngine(),
+        max_model_len=max_model_len,
+        max_running_prompts=4,
+        tokenizer=_TokenTokenizer({2: "ok"}),
+        model_path="model",
+        tool_call_parser=QwenToolCallParser(),
+        default_max_tokens=1024,
+    )
+    app = SimpleNamespace(state=SimpleNamespace(areno_serve=state, decode_progress_interval_s=0.0))
+    request = serve_mod.ChatCompletionRequest(messages=[serve_mod.ChatMessage(role="user", content="hi")])
+
+    async def run():
+        item = serve_mod.PendingRequest(
+            request=request,
+            prompt=list(range(prompt_len)),
+            prompt_features=None,
+            key=serve_mod.BatchKey(
+                max_new_tokens=max_new_tokens,
+                temperature=1.0,
+                top_p=1.0,
+                top_k=-1,
+                seed=None,
+                stop_token_ids=(),
+                eos_token_id=None,
+            ),
+            future=asyncio.get_running_loop().create_future(),
+        )
+        return await serve_mod._run_request_rollout(app, item)
+
+    response = asyncio.run(run())
+    assert response.choices[0].message["content"] == "ok"
+    assert captured["max_prompt_len"] == expected_max_prompt_len
 
 
 @pytest.mark.parametrize("failure", [None, "rollout", "position_limit"])

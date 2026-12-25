@@ -44,6 +44,11 @@ from areno.usage_stats import start_usage_stats
 # CUDA runtime imports the real class lazily; MLX installations never import it.
 ArenoEngine = None
 
+# Default per-request prompt cache budget for serve requests. Sizing the KV
+# cache from the full model context window reserves hundreds of thousands of
+# tokens even for short prompts and OOMs on long-context models.
+_DEFAULT_MAX_PROMPT_LEN = 4096
+
 
 def config_from_hf(model_path: str):
     """Load CUDA model config lazily while preserving the injectable CLI seam."""
@@ -787,7 +792,10 @@ async def _run_request_rollout(app: FastAPI, item: PendingRequest) -> ChatComple
         prompts,
         max_new_tokens=key.max_new_tokens,
         max_running_prompts=max(state.max_running_prompts, len(prompts)),
-        max_prompt_len=max(state.max_model_len - key.max_new_tokens, len(item.prompt)),
+        max_prompt_len=max(
+            len(item.prompt),
+            min(state.max_model_len - key.max_new_tokens, _DEFAULT_MAX_PROMPT_LEN),
+        ),
         eos_token_id=key.eos_token_id,
         sampling_params=SamplingParams(
             temperature=key.temperature,
