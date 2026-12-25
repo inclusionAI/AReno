@@ -198,6 +198,18 @@ class ArenoWorker:
         self._loaded_policy_version = 0
         self.inference = InferenceManager(self)
         self.roles = RoleManager(self)
+        self.activation_compressor = None
+        if config.role == "train" and config.runtime.activation_compression != "none":
+            from areno.engine.runtime.activation_compression import PLAN_FILENAME, ActivationCompressor
+
+            self.activation_compressor = ActivationCompressor(
+                error_budget=config.runtime.activation_compression_error_budget,
+                candidate_bits=config.runtime.activation_compression_candidate_bits,
+                check_interval=config.runtime.activation_compression_check_interval,
+            )
+            if config.model_path is not None and not config.dummy_load:
+                # Resume honours the calibrated plan saved next to the checkpoint.
+                self.activation_compressor.load_plan(Path(config.model_path) / PLAN_FILENAME)
         self.training = TrainingManager(self) if config.role == "train" else None
         if config.role == "train" and config.train_loss_fn is None:
             raise ValueError("ArenoEngine requires train_loss_fn")
@@ -801,6 +813,14 @@ class ArenoWorker:
                 from areno.api.backend.cuda.decision import save_head
 
                 save_head(self, payload.path)
+            if (
+                path is not None
+                and self.activation_compressor is not None
+                and self.activation_compressor.plan is not None
+            ):
+                from areno.engine.runtime.activation_compression import PLAN_FILENAME
+
+                self.activation_compressor.save_plan(Path(path) / PLAN_FILENAME)
             return {"path": path} if path is not None else None
 
     def export_adapter(self, payload: ExportAdapterPayload) -> dict | None:

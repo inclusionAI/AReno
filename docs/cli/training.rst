@@ -425,6 +425,17 @@ in its description; flags for other algorithms are ignored.
    Either explicit setting uses chunked scoring; omitting the option preserves
    the existing output path.
 
+``--activation-compression [none|adaptive]``
+   Store floating activations saved for backward in a low-bit encoding on the
+   CUDA single-GPU dense full-parameter path. ``adaptive`` calibrates a
+   per-tensor bit width (8/4/2-bit or uncompressed) on the first step against
+   the gradient error budget and periodically re-checks the plan. Default:
+   ``none``. See :doc:`/concepts/activation-compression`.
+
+``--activation-compression-error-budget FLOAT``
+   Relative L2 gradient error budget for ``--activation-compression adaptive``.
+   Default: ``0.01``.
+
 ``--mlx-compile-train-step / --no-mlx-compile-train-step``
    Enable compilation of the MLX loss/gradient function. Default: enabled.
    Disabling this option requires the MLX backend.

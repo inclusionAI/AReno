@@ -153,6 +153,8 @@ TRAIN_OPTION_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "recompute_modules",
             "recompute_layers",
             "sft_output_recompute",
+            "activation_compression",
+            "activation_compression_error_budget",
             "mlx_compile_train_step",
             "mtp_loss_scale",
             "lora_rank",
@@ -1025,6 +1027,8 @@ def _trainer_config_from_args(args) -> TrainerConfig:
         "recompute_modules": getattr(args, "recompute_modules", None),
         "recompute_layers": getattr(args, "recompute_layers", None),
         "sft_output_recompute": getattr(args, "sft_output_recompute", None),
+        "activation_compression": getattr(args, "activation_compression", "none"),
+        "activation_compression_error_budget": getattr(args, "activation_compression_error_budget", 0.01),
         "clip_gradients": getattr(args, "clip_gradients", True),
         "adam_bias_correction": getattr(args, "adam_bias_correction", True),
         "seed": getattr(args, "seed", None),
@@ -1520,6 +1524,8 @@ def _training_config_settings(config: TrainerConfig) -> dict:
                 "recompute_modules",
                 "recompute_layers",
                 "sft_output_recompute",
+                "activation_compression",
+                "activation_compression_error_budget",
                 "keep_rollout_state",
                 "optimizer_state_offload",
                 "optimizer_state_offload_dir",
@@ -2193,6 +2199,20 @@ def _dataset_builder_for_suffix(suffix: str) -> str:
     "--sft-output-recompute/--no-sft-output-recompute",
     default=None,
     help="Independently checkpoint SFT LM-head/logprobs. Explicit off retains chunking; omitted preserves the existing schedule.",
+)
+@click.option(
+    "--activation-compression",
+    type=click.Choice(["none", "adaptive"]),
+    default="none",
+    show_default=True,
+    help="Compress floating activations saved for backward; 'adaptive' calibrates per-tensor bit widths on the first step (CUDA, single GPU, dense full-parameter training).",
+)
+@click.option(
+    "--activation-compression-error-budget",
+    type=float,
+    default=0.01,
+    show_default=True,
+    help="Relative L2 gradient error budget used to select bit widths for --activation-compression adaptive.",
 )
 @click.option(
     "--drop-rollout-state",

@@ -1,0 +1,2 @@
+{"step": 7, "loss": 8.02266111253183, "target_tokens": 79, "batches": 8, "elapsed_s": 5.311535810999999}
+{"step": 14, "loss": 7.472876077965845, "target_tokens": 79, "batches": 8, "elapsed_s": 5.423605269999939}

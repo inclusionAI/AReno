@@ -1,0 +1,3 @@
+# Raw acceptance logs and TensorBoard event files are committed intentionally.
+!*.log
+!events.out.tfevents.*

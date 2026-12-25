@@ -32,6 +32,7 @@ AReno documentation
    Multimodal Inputs <concepts/multimodal-inputs>
    Native LoRA <concepts/native-lora>
    Selective Recompute <concepts/selective-recompute>
+   Adaptive Activation Compression <concepts/activation-compression>
    JEV <concepts/jev>
    8-bit AdamW <concepts/adamw-8bit>
    4-bit AdamW <concepts/adamw-4bit>
