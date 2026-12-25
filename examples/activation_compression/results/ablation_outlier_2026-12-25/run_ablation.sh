@@ -1,10 +1,13 @@
 #!/bin/bash
 set -u
-export PATH=/home/xiekai/areno-gpu-venv/bin:$PATH
-cd /mnt/d/project/AReno
-PY=/home/xiekai/areno-gpu-venv/bin/python
-OUT=/home/xiekai/areno_runs/ablation
-DATA=/home/xiekai/areno_runs/data
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ARENO_ROOT="${ARENO_ROOT:-$(cd "$SCRIPT_DIR/../../../.." && pwd)}"
+cd "$ARENO_ROOT" || exit 1
+PYTHON="${PYTHON:-python}"
+MODEL_PATH="${MODEL_PATH:?set MODEL_PATH to the local Qwen3-0.6B checkpoint directory}"
+DATA_DIR="${DATA_DIR:?set DATA_DIR to the directory holding sft_quality_train48.jsonl and sft_quality_val16.jsonl}"
+OUT="${OUT_DIR:-$HOME/areno_runs/ablation}"
+DATA="$DATA_DIR"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 STATUS="$OUT/status.log"
@@ -19,9 +22,9 @@ for seed in 0 1 2; do
       EXTRA="--activation-compression adaptive --activation-compression-error-budget 0.01 --activation-compression-outlier-divisors 0,64,32"
     fi
     start=$(date +%s)
-    $PY examples/activation_compression/run_with_memory_peak.py \
+    $PYTHON examples/activation_compression/run_with_memory_peak.py \
       --report "$dir/memory.json" -- \
-      train --algo sft --ckpt /home/xiekai/models/qwen3_0.6b \
+      train --algo sft --ckpt "$MODEL_PATH" \
       --dataset-path "$DATA/sft_quality_train48.jsonl" \
       --dataset-loader-fn examples/sft/alpaca/dataset_loader.py \
       --validation-dataset-path "$DATA/sft_quality_val16.jsonl" \

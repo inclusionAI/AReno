@@ -93,9 +93,9 @@ class TrainerConfig:
     # CUDA backend's single-GPU, dense, full-parameter training path.
     activation_compression: Literal["none", "adaptive"] = field(default="none", kw_only=True)
     activation_compression_error_budget: float = field(default=0.01, kw_only=True)
-    # Candidate reciprocal outlier fractions for the 2-D MCKP: 0 disables exact
-    # outlier-channel preservation, 64 keeps 1/64 exact (legacy default), 32
-    # keeps 1/32.
+    # Candidate reciprocal outlier fractions for the (bits, divisor) search:
+    # 0 disables exact outlier-channel preservation, 64 keeps 1/64 exact
+    # (legacy default), 32 keeps 1/32, and 1 is rejected.
     activation_compression_outlier_divisors: tuple[int, ...] = field(default=(64,), kw_only=True)
     # Opt-in auxiliary MTP loss for checkpoints that ship MTP layers; None keeps
     # the layers unbuilt unless speculative decoding needs them.
@@ -161,11 +161,11 @@ class TrainerConfig:
         if not 0.0 < self.activation_compression_error_budget <= 1.0:
             raise ValueError("activation_compression_error_budget must be in (0, 1]")
         if not self.activation_compression_outlier_divisors or any(
-            isinstance(divisor, bool) or not isinstance(divisor, int) or divisor < 0
+            isinstance(divisor, bool) or not isinstance(divisor, int) or divisor < 0 or divisor == 1
             for divisor in self.activation_compression_outlier_divisors
         ):
             raise ValueError(
-                "activation_compression_outlier_divisors must be a non-empty tuple of non-negative integers"
+                "activation_compression_outlier_divisors must be a non-empty tuple of integers that are 0 or >= 2"
             )
         if self.activation_compression != "none":
             if self.backend != "cuda":

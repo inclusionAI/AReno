@@ -440,12 +440,13 @@ in its description; flags for other algorithms are ignored.
 
 ``--activation-compression-outlier-divisors INTS``
    Comma-separated candidate outlier divisors for
-   ``--activation-compression adaptive`` (default: ``64``). A positive value
+   ``--activation-compression adaptive`` (default: ``64``). A value ``>= 2``
    keeps ``1 / divisor`` of the hidden channels exact (``64`` keeps 1/64);
-   ``0`` disables exact outlier channels. ``CANDIDATE_BITS x divisors`` is
-   evaluated as a two-dimensional multiple-choice knapsack. For example
-   ``--activation-compression-outlier-divisors 0,64,32`` searches fixed
-   1/64, no-outlier and 1/32 alongside bit width.
+   ``0`` disables exact outlier channels; ``1`` is rejected. Every
+   ``CANDIDATE_BITS x divisors`` option is evaluated and selection uses a
+   greedy monotonic byte-saving downgrade (each step must reduce stored bytes).
+   For example ``--activation-compression-outlier-divisors 0,64,32`` searches
+   fixed 1/64, no-outlier and 1/32 alongside bit width.
 
 ``--mlx-compile-train-step / --no-mlx-compile-train-step``
    Enable compilation of the MLX loss/gradient function. Default: enabled.

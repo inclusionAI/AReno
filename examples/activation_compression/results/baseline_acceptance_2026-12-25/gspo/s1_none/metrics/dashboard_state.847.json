@@ -1,9 +1,0 @@
-{
-  "pid": 847,
-  "stage": "max_steps_reached",
-  "status": "running",
-  "updated_at": 1798176275.5886085,
-  "step": 14,
-  "epoch": 1,
-  "role": "policy"
-}

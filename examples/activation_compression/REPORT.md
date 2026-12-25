@@ -220,19 +220,24 @@ normal 5/29 8-bit plan reported above.
   length-based reward, 16 new tokens per response) used to exercise the native
   RL trainer, reward logging, rollout-vs-train logprob metric and
   save/resume on an 8 GiB card. It is not a claim about real RL task quality.
-- Raw logs and artifacts are committed under
+- Raw logs and selected artifacts are committed under
   `examples/activation_compression/results/baseline_acceptance_2026-12-25/`:
   - `gspo/s{0,1,2}_{none,adaptive}/`: `train.log`, `memory.json`,
-    `metrics/{events.out.tfevents.*,areno_run_config.*,rollout_samples.*,agent_events.*}`;
+    `metrics/{areno_run_config.*.txt,rollout_samples.*.jsonl}`;
   - `sft/quality/s{0,1,2}_{none,adaptive}/`: `train.log`, `memory.json`,
-    `metrics/{validation_metrics.jsonl,events.out.tfevents.*,...}`;
+    `metrics/{validation_metrics.jsonl,areno_run_config.*.txt}`;
   - `save_resume/gspo_resume/*`, `save_resume/sft_resume/*`: resumed run logs,
-    memory reports, metrics and source-run configs;
+    memory reports, retained metrics and plain-text source-run configs;
   - `ckpt_plans/*.plan.json`: persisted compression plans extracted from
     checkpoints;
   - `summary.json` (machine-readable parse of all runs), `gspo_reward_curves.csv`
     (per-step rewards/native logp/step times/actc ratio),
     `acceptance_status.log`, `s2_adaptive_rerun.status`;
+  - TensorBoard `events.out.tfevents.*`, live `agent_events.*.jsonl`,
+    `dashboard_state.*.json` and duplicate `areno_run_config.*.json` are
+    intentionally not committed and are ignored by `results/.gitignore`;
+    `train.log`, `memory.json`, plain-text run configs and validation metrics
+    are sufficient to rerun the summarizers;
   - `acceptance/summarize_results.py` regenerates `summary.json` and
     `gspo_reward_curves.csv` from the raw logs only;
   - original WSL working copies remain at `/home/xiekai/areno_runs/acceptance/`
@@ -244,21 +249,24 @@ normal 5/29 8-bit plan reported above.
   Alpaca-scale training run. Early smoke outputs for GPT-2/Qwen remain under
   `/home/xiekai/areno_runs/{gpt2_*,qwen_*}` in WSL.
 
-## Direction A: outlier-divisor parameterization and 2-D MCKP
+## Direction A: outlier-divisor parameterization and greedy (bits, divisor) selection
 
 This follow-up makes the exact-outlier fraction a calibrated dimension rather
 than a fixed 1/64 constant:
 
 - `quantize` / `quantize_dequantize` accept `outlier_divisor` (default 64;
-  `0` disables exact outlier channels; positive `d` keeps `channels // d`
-  channels exact when `channels >= d` and is divisible by the group size).
+  `0` disables exact outlier channels; `1` is rejected; `d >= 2` keeps
+  `channels // d` channels exact when `channels >= d` and is divisible by the
+  group size).
   `PackedActivation` / `SlotRecord` carry the divisor, and offload round trips
   preserve it.
 - `ActivationCompressor` accepts `candidate_outlier_divisors` (default `(64,)`)
   and `candidate_options` enumerates every `(bits, divisor)` pair.
   `calibrate_plan` measures every option per slot and `_select_options` runs a
-  2-D greedy multiple-choice knapsack (saved bytes per added squared gradient
-  error) over both axes; `_select_bits` remains as a compatibility wrapper.
+  greedy monotonic byte-saving downgrade (each accepted move must strictly
+  reduce stored bytes and maximizes saved bytes per added squared gradient
+  error) over both axes; it does not perform non-monotonic multi-step swaps.
+  `_select_bits` remains as a compatibility wrapper.
 - `CompressionPlan` adds `outlier_divisors` at the end of the dataclass
   (positional construction remains compatible). `to_dict` writes the per-slot
   `outlier_divisor`; `from_dict` defaults missing fields in legacy v1 plans to
@@ -342,7 +350,7 @@ Limitations: tiny local 48/16-row SFT smoke, 14 steps, one 8 GiB consumer GPU;
 no long Alpaca-scale run and no RL ablation for this follow-up; the GPU runs
 selected only 8-bit options, so 4/2-bit combinations are covered only by the
 CPU frontier and CUDA quantization/fallback tests; candidate divisors were
-limited to `{0, 64, 32}`. The full CPU suite (65 passed with trainer API),
+limited to `{0, 64, 32}`. The full CPU suite (66 passed with trainer API),
 CUDA regression suite (33 passed), `ruff check` and `ruff format --check` pass.
 
 ### Reproduce and artifacts
@@ -361,6 +369,9 @@ Committed under
 `examples/activation_compression/results/ablation_outlier_2026-12-25/`:
 
 - `s{0,1,2}_{fixed64,adaptive}/`: `train.log`, `memory.json`,
-  `plan.json`, `metrics/` (validation JSONL, TensorBoard events, run config);
+  `plan.json`, `metrics/` (`validation_metrics.jsonl` and plain-text
+  `areno_run_config.*.txt`); TensorBoard events, agent event streams,
+  dashboard state and duplicate JSON run configs are omitted and ignored by
+  `results/.gitignore`;
 - `summary.json`, `ablation_runs.csv`, `ablation_table.md`, `status.log`,
   `run_ablation.sh`.

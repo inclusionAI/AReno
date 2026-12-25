@@ -185,6 +185,8 @@ def test_quantize_rejects_invalid_inputs():
         ac.quantize(torch.ones(8, 64), 4, outlier_divisor=-1)
     with pytest.raises(ValueError):
         ac.quantize(torch.ones(8, 64), 4, outlier_divisor=True)
+    with pytest.raises(ValueError, match="outlier_divisor"):
+        ac.quantize(torch.ones(8, 64), 4, outlier_divisor=1)
 
 
 @pytest.mark.parametrize("bits", [8, 4, 2])
@@ -435,6 +437,14 @@ def test_capture_applies_plan_outlier_divisors_and_tuple_override():
     with compressor.capture(model=model) as legacy:
         model(batch)
     assert all(slot.outlier_divisor == 64 for slot in legacy.slots)
+
+
+def test_capture_rejects_tuple_override_with_outlier_divisor_one():
+    model = _TinyNet()
+    batch = torch.randn(256, 64)
+    with pytest.raises(ValueError, match="outlier_divisor"):
+        with ac.ActivationCompressor(min_numel=4096).capture(model=model, override=lambda index: (4, 1)):
+            model(batch)
 
 
 def test_uncalibrated_capture_stores_exact_tensors():
@@ -809,6 +819,10 @@ def test_plan_rejects_unknown_version_and_malformed_slots(tmp_path):
         ac.CompressionPlan.from_dict(
             {"version": 1, "slots": [{"shape": [4, 64], "dtype": "float32", "bits": 4, "outlier_divisor": "64"}]}
         )
+    with pytest.raises(ValueError, match="malformed"):
+        ac.CompressionPlan.from_dict(
+            {"version": 1, "slots": [{"shape": [4, 64], "dtype": "float32", "bits": 4, "outlier_divisor": 1}]}
+        )
     with pytest.raises(ValueError, match="unsupported bit width"):
         ac.CompressionPlan(bits=[3], signatures=[((4, 64), "float32")])
     with pytest.raises(ValueError, match="same length"):
@@ -817,6 +831,10 @@ def test_plan_rejects_unknown_version_and_malformed_slots(tmp_path):
         ac.CompressionPlan(bits=[4], signatures=[((4, 64), "float32")], outlier_divisors=[64, 32])
     with pytest.raises(ValueError, match="unsupported outlier divisor"):
         ac.CompressionPlan(bits=[4], signatures=[((4, 64), "float32")], outlier_divisors=[-1])
+    with pytest.raises(ValueError, match="unsupported outlier divisor"):
+        ac.CompressionPlan(bits=[4], signatures=[((4, 64), "float32")], outlier_divisors=[1])
+    with pytest.raises(ValueError, match="unsupported outlier divisor"):
+        ac.CompressionPlan(bits=[4], signatures=[((4, 64), "float32")], outlier_divisors=[True])
     with pytest.raises(RuntimeError, match="no activation compression plan"):
         ac.ActivationCompressor().save_plan(tmp_path / "plan.json")
 
@@ -834,6 +852,10 @@ def test_compressor_validates_arguments():
         ac.ActivationCompressor(candidate_outlier_divisors=())
     with pytest.raises(ValueError):
         ac.ActivationCompressor(candidate_outlier_divisors=(-1,))
+    with pytest.raises(ValueError, match="outlier divisor"):
+        ac.ActivationCompressor(candidate_outlier_divisors=(True,))
+    with pytest.raises(ValueError, match="outlier divisor"):
+        ac.ActivationCompressor(candidate_outlier_divisors=(1,))
     with pytest.raises(ValueError):
         ac.ActivationCompressor(group_size=12)
     with pytest.raises(ValueError):
@@ -867,6 +889,10 @@ def test_runtime_config_activation_compression_validation():
         RuntimeConfig(activation_compression="adaptive", activation_compression_outlier_divisors=())
     with pytest.raises(ValueError, match="outlier_divisors"):
         RuntimeConfig(activation_compression="adaptive", activation_compression_outlier_divisors=(-1,))
+    with pytest.raises(ValueError, match="outlier_divisors"):
+        RuntimeConfig(activation_compression="adaptive", activation_compression_outlier_divisors=(1,))
+    with pytest.raises(ValueError, match="outlier_divisors"):
+        RuntimeConfig(activation_compression="adaptive", activation_compression_outlier_divisors=(True,))
     with pytest.raises(ValueError, match="check_interval"):
         RuntimeConfig(activation_compression="adaptive", activation_compression_check_interval=-1)
     with pytest.raises(ValueError, match="requires CUDA"):
@@ -929,6 +955,22 @@ def test_trainer_config_maps_activation_compression_into_runtime():
             activation_compression="adaptive",
             activation_compression_outlier_divisors=(),
         )
+    with pytest.raises(ValueError, match="outlier_divisors"):
+        TrainerConfig(
+            algo="sft",
+            ckpt="actor",
+            dataset_path="dataset",
+            activation_compression="adaptive",
+            activation_compression_outlier_divisors=(1,),
+        )
+    with pytest.raises(ValueError, match="outlier_divisors"):
+        TrainerConfig(
+            algo="sft",
+            ckpt="actor",
+            dataset_path="dataset",
+            activation_compression="adaptive",
+            activation_compression_outlier_divisors=(True,),
+        )
     with pytest.raises(ValueError, match="requires backend=cuda"):
         TrainerConfig(
             algo="sft", ckpt="actor", dataset_path="dataset", backend="mlx", activation_compression="adaptive"
@@ -985,6 +1027,8 @@ def test_cli_exposes_activation_compression_options():
         train_cli.train_command.make_context("train", ["--activation-compression-outlier-divisors", "0,not-an-int"])
     with pytest.raises(click.BadParameter):
         train_cli.train_command.make_context("train", ["--activation-compression-outlier-divisors", "0,-1"])
+    with pytest.raises(click.BadParameter):
+        train_cli.train_command.make_context("train", ["--activation-compression-outlier-divisors", "1"])
 
 
 # -- trainer wiring --------------------------------------------------------

@@ -27,9 +27,10 @@ CLI
 
 ``--activation-compression-outlier-divisors INTS`` (default ``64``)
    Comma-separated candidate outlier divisors. ``64`` keeps 1/64 of the hidden
-   channels exact, ``32`` keeps 1/32, and ``0`` disables exact outlier channels.
-   For example ``0,64,32`` enables a two-dimensional search over bit width and
-   outlier divisor.
+   channels exact, ``32`` keeps 1/32, ``0`` disables exact outlier channels, and
+   ``1`` is rejected (it would keep every channel exact while still paying for
+   codes, scales and indices). For example ``0,64,32`` enables a
+   two-dimensional search over bit width and outlier divisor.
 
 Example, Qwen3-0.6B SFT on a single GPU::
 
@@ -58,8 +59,9 @@ runtime by ``cuda_config()``. ``RuntimeConfig`` carries the same fields plus
 Configuration validation rejects:
 
 - modes other than ``none`` / ``adaptive``, budgets outside ``(0, 1]``,
-  empty or unsupported candidate bits, an empty/negative outlier-divisor
-  candidate (or booleans), or negative check intervals;
+  empty or unsupported candidate bits, an empty outlier-divisor candidate or
+  values other than ``0`` / integers ``>= 2`` (including ``1`` and booleans),
+  or negative check intervals;
 - ``adaptive`` without ``backend=cuda`` / on non-CUDA devices;
 - more than one GPU (``tp_size != 1`` or ``dp_size != 1``);
 - LoRA/adapter training and MoE models (``model.num_experts`` set);
@@ -85,13 +87,15 @@ padded). Each group stores an FP32 minimum and step, and every element is
 stored as an 8-, 4- or 2-bit unsigned code. Codes are produced with unbiased
 stochastic rounding from a counter-based integer hash seeded by the compressor
 seed and the slot index, so packing is deterministic and reproducible without
-saving an RNG state. With a positive ``outlier_divisor`` (default 64), the
+saving an RNG state. With an ``outlier_divisor >= 2`` (default 64), the
 ``1 / outlier_divisor`` channels with the largest absolute value
 (``channels // outlier_divisor`` columns when the last dimension is a multiple
 of 64) are treated as outliers and stored exactly in the original dtype; they
 are excluded from the group ranges. ``outlier_divisor=0`` disables outlier
-extraction and quantizes every channel. Reconstruction returns the original
-shape and dtype.
+extraction and quantizes every channel; ``outlier_divisor=1`` is rejected
+because storing all channels exactly while also emitting codes/scales/indices
+is strictly larger than the uncompressed tensor. Reconstruction returns the
+original shape and dtype.
 
 Byte accounting counts the packed code bytes, FP32 scale/step bytes, outlier
 values plus their int32 indices, and the FP32 working buffer (``workspace``)
@@ -198,9 +202,13 @@ first microbatch, with the RNG state saved and restored around every trial:
    divisor)`` option (by default 8/4/2 bits at 1/64), run a trial and record
    the relative L2 error of all parameter gradients against the reference. This
    gives a measured sensitivity curve per slot instead of a heuristic.
-3. Greedily choose a ``(bit width, outlier divisor)`` option per slot
-   (two-dimensional multiple-choice knapsack over saved bytes per squared
-   error) while the summed squared error stays inside the budget.
+3. Greedily downgrade ``(bit width, outlier divisor)`` option per slot with a
+   monotonic byte-saving rule: every accepted move must strictly reduce stored
+   bytes (``saved > 0``) and maximizes saved bytes per squared error while the
+   summed squared error stays inside the budget. It is not a general 2-D
+   multiple-choice knapsack and does not perform non-monotonic multi-step
+   exchanges such as first moving ``(8, 64) -> (8, 32)`` (spending bytes on
+   outlier channels) to later downgrade another slot from 16 to 8 bits.
 4. Run the assembled plan on the calibration batch and, when the payload has a
    second microbatch, on that held-out batch. If either error exceeds the
    budget, the internal target is tightened and selection repeats, up to six
@@ -262,7 +270,7 @@ Verification status
 -------------------
 
 CPU tests (no GPU, no compiled extension) live in
-``tests/test_activation_compression_cpu.py`` (52 tests) and
+``tests/test_activation_compression_cpu.py`` (53 tests) and
 ``tests/test_trainer_api_cpu.py`` (13 configuration/API tests), and cover
 quantization and an independent bit-level reference decoder, byte accounting,
 stochastic-rounding unbiasedness, hook capture/exclusion rules, recompute
@@ -316,7 +324,10 @@ measured. No GPU peak-memory reduction is claimed at these short sequence
 lengths. ``examples/activation_compression/README.md``,
 ``examples/activation_compression/REPORT.md`` and
 ``examples/activation_compression/results/baseline_acceptance_2026-12-25/``
-contain the exact commands, tables, raw logs and summary JSON.
+contain the exact commands, tables and summary JSON. TensorBoard event files,
+live agent event streams, dashboard state and duplicate JSON run configs are
+not committed (ignored by ``results/.gitignore``); plain-text logs, plans and
+validation metrics are retained.
 
 Outlier-divisor ablation (2026-12-25) extended the candidate space to
 ``(bits, outlier divisor)`` and ran 3-seed Qwen3-0.6B SFT ablation (48 train /
@@ -327,4 +338,6 @@ budget; mean final validation loss was 7.426685 (fixed) vs 7.449825 (adaptive,
 instead of 5, reaching 0.9275 -> 0.9141), and mean wall time was 172 s vs 402 s
 dominated by the one-time step-0 calibration (9 vs 3 options per slot). Raw
 logs, plans, commands and tables are under
-``examples/activation_compression/results/ablation_outlier_2026-12-25/``.
+``examples/activation_compression/results/ablation_outlier_2026-12-25/``;
+TensorBoard events, agent event streams and dashboard state are omitted and
+ignored by ``results/.gitignore``.

@@ -11,12 +11,14 @@ Encoding
     elements. Every group stores an FP32 minimum and step and ``bits``-wide
     unsigned codes (2, 4 or 8 bits) produced with unbiased stochastic rounding
     from a counter-based hash, so results are deterministic for a fixed seed.
-    With ``outlier_divisor > 0``, the ``1 / outlier_divisor`` channels with the
+    With ``outlier_divisor >= 2``, the ``1 / outlier_divisor`` channels with the
     largest absolute value are kept exactly in the original dtype and excluded
     from the group ranges, because transformer hidden states carry a few
     channels orders of magnitude larger than the rest. ``outlier_divisor=0``
-    disables outlier extraction and quantizes every channel; the default
-    remains ``OUTLIER_DIVISOR`` (1/64) for backward compatibility.
+    disables outlier extraction and quantizes every channel. ``outlier_divisor=1``
+    is rejected: it would keep every channel exact while still storing codes,
+    scales and indices, which is strictly larger than the uncompressed tensor.
+    The default remains ``OUTLIER_DIVISOR`` (1/64) for backward compatibility.
 
 Eligibility
     Only floating, contiguous, at least 2-D tensors of at least ``min_numel``
@@ -31,8 +33,8 @@ Plan
     come from :func:`calibrate_plan`: every slot is compressed alone at each
     candidate ``(bit width, outlier divisor)`` option to measure its gradient
     sensitivity (relative L2 change of all parameter gradients), a greedy
-    two-dimensional multiple-choice knapsack selection maximizes saved bytes
-    inside the error budget, and the assembled plan is measured on the
+    monotonic byte-saving selection maximizes saved bytes per squared error
+    inside the budget, and the assembled plan is measured on the
     calibration batch and a held-out batch. When either exceeds the budget the
     target is tightened and the selection repeats; an all-uncompressed plan is
     always valid and is the final fallback. Plan files written by the original
@@ -231,10 +233,11 @@ def quantize(
 ) -> PackedActivation:
     """Encode a floating tensor as group-wise ``bits``-wide codes plus FP32 ranges.
 
-    ``outlier_divisor=0`` disables exact outlier-channel preservation; a
-    positive value keeps ``channels // outlier_divisor`` channels exact when the
+    ``outlier_divisor=0`` disables exact outlier-channel preservation; a value
+    ``>= 2`` keeps ``channels // outlier_divisor`` channels exact when the
     trailing dimension is divisible by ``group_size`` (e.g. 64 -> 1/64 of the
-    channels, 32 -> 1/32).
+    channels, 32 -> 1/32). ``outlier_divisor=1`` is rejected because it would
+    keep every channel exact while still storing codes, scales and indices.
     """
 
     if bits not in SUPPORTED_BITS:
@@ -245,8 +248,13 @@ def quantize(
         raise ValueError("cannot compress an empty tensor")
     if group_size < 8 or group_size % 8:
         raise ValueError("group_size must be a positive multiple of 8")
-    if isinstance(outlier_divisor, bool) or not isinstance(outlier_divisor, int) or outlier_divisor < 0:
-        raise ValueError("outlier_divisor must be a non-negative integer")
+    if (
+        isinstance(outlier_divisor, bool)
+        or not isinstance(outlier_divisor, int)
+        or outlier_divisor < 0
+        or outlier_divisor == 1
+    ):
+        raise ValueError("outlier_divisor must be 0 or an integer >= 2")
     if not x.is_contiguous():
         x = x.contiguous()
     shape = tuple(x.shape)
@@ -451,7 +459,7 @@ class _CaptureState:
 
         Calibration overrides may return either the legacy bit-width integer
         (which uses the original 1/64 outlier divisor) or a ``(bits, divisor)``
-        tuple for a two-dimensional MCKP option.
+        tuple for a calibrated two-dimensional option.
         """
 
         if self.override is not None:
@@ -459,9 +467,9 @@ class _CaptureState:
             if isinstance(raw, (tuple, list)):
                 if len(raw) != 2:
                     raise ValueError("activation compression override tuple must be (bits, outlier_divisor)")
-                bits, divisor = int(raw[0]), int(raw[1])
-                if isinstance(raw[1], bool) or divisor < 0:
-                    raise ValueError("outlier_divisor must be a non-negative integer")
+                bits, divisor = int(raw[0]), raw[1]
+                if isinstance(divisor, bool) or not isinstance(divisor, int) or divisor < 0 or divisor == 1:
+                    raise ValueError("outlier_divisor must be 0 or an integer >= 2")
             else:
                 bits, divisor = int(raw), OUTLIER_DIVISOR
             if bits not in SUPPORTED_BITS:
@@ -633,7 +641,7 @@ class CompressionPlan:
             if bits != UNCOMPRESSED and bits not in SUPPORTED_BITS:
                 raise ValueError(f"unsupported bit width in plan: {bits}")
         for divisor in self.outlier_divisors:
-            if isinstance(divisor, bool) or not isinstance(divisor, int) or divisor < 0:
+            if isinstance(divisor, bool) or not isinstance(divisor, int) or divisor < 0 or divisor == 1:
                 raise ValueError(f"unsupported outlier divisor in plan: {divisor}")
 
     def to_dict(self) -> dict[str, Any]:
@@ -672,6 +680,7 @@ class CompressionPlan:
                 or not isinstance(divisor, int)
                 or isinstance(divisor, bool)
                 or divisor < 0
+                or divisor == 1
             ):
                 raise ValueError("malformed activation compression plan slot")
             bits.append(value)
@@ -712,12 +721,13 @@ class ActivationCompressor:
         for value in bits:
             if value not in SUPPORTED_BITS:
                 raise ValueError(f"unsupported candidate bit width: {value}")
-        divisors = tuple(sorted(set(int(value) for value in candidate_outlier_divisors), reverse=True))
+        raw_divisors = tuple(candidate_outlier_divisors)
+        for value in raw_divisors:
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value == 1:
+                raise ValueError(f"unsupported candidate outlier divisor: {value}")
+        divisors = tuple(sorted(set(raw_divisors), reverse=True))
         if not divisors:
             raise ValueError("at least one candidate outlier divisor is required")
-        for value in divisors:
-            if value < 0:
-                raise ValueError(f"unsupported candidate outlier divisor: {value}")
         if group_size < 8 or group_size % 8:
             raise ValueError("group_size must be a positive multiple of 8")
         if min_numel < group_size:
@@ -738,7 +748,7 @@ class ActivationCompressor:
 
     @property
     def candidate_options(self) -> tuple[tuple[int, int], ...]:
-        """The 2-D MCKP options: every ``(bit width, outlier divisor)`` pair."""
+        """The calibrated options: every ``(bit width, outlier divisor)`` pair."""
 
         return tuple((bits, divisor) for bits in self.candidate_bits for divisor in self.candidate_outlier_divisors)
 
@@ -853,13 +863,18 @@ def relative_grad_error(grads: dict[str, torch.Tensor], reference: dict[str, tor
 
 
 def _select_options(sensitivities: list[SlotSensitivity], budget: float) -> list[tuple[int, int]]:
-    """Greedy 2-D multiple-choice selection over (bits, outlier_divisor).
+    """Greedy monotonic byte-saving downgrade over ``(bits, outlier_divisor)``.
 
-    Every slot starts uncompressed and repeatedly moves to the feasible option
-    with the largest saved-bytes / added-squared-error ratio until no option
-    fits the remaining squared error budget. ``outlier_divisor`` can trade exact
-    outlier-channel bytes (and metadata) against gradient error independently of
-    the bit width.
+    Every slot starts uncompressed and each step moves one slot to a feasible
+    ``(bits, outlier_divisor)`` option that **strictly reduces stored bytes**
+    (``cur_stored - stored > 0``) and has the largest saved-bytes / added-squared-
+    error ratio, until no such move fits the remaining squared error budget.
+    Because moves must save bytes at every step, this is not a general 2-D
+    multiple-choice knapsack: it will not make a non-monotonic multi-step
+    exchange such as first moving ``(8, 64) -> (8, 32)`` (spending extra bytes
+    on outlier channels) to later downgrade another slot from 16 to 8 bits.
+    ``outlier_divisor=0`` (no exact outliers) or a smaller divisor can still be
+    chosen directly from the uncompressed state when it saves bytes.
     """
 
     chosen = {item.index: (UNCOMPRESSED, 0) for item in sensitivities}

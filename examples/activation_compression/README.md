@@ -9,7 +9,7 @@ adaptive`). The implementation lives in
 ## Status
 
 - CPU verification in this repository: `tests/test_activation_compression_cpu.py`
-  (52 tests) plus `tests/test_trainer_api_cpu.py` (13 config/API tests; 65
+  (53 tests) plus `tests/test_trainer_api_cpu.py` (13 config/API tests; 66
   passed together) and `verify_cpu.py` below. These run without a GPU. CUDA
   regression coverage is in `tests/test_activation_compression_cuda.py`
   (33 tests, all passed on 2026-12-25).
@@ -61,10 +61,12 @@ adaptive`). The implementation lives in
     2 resumed updates, plan reused with no new `actc calibrated` line) and SFT
     (2 steps saved then 2 resumed; adaptive plan reused; resumed validation
     loss 8.244364 vs 8.223504 baseline, +0.2536%).
-  - Raw logs, `memory.json`, TensorBoard events, run configs, persisted plan
-    JSONs, `summary.json`, `gspo_reward_curves.csv` and the acceptance scripts
-    are committed under `results/baseline_acceptance_2026-12-25/`; full tables,
-    commands and limitations are in `REPORT.md`.
+  - Raw logs, `memory.json`, plain-text run configs, persisted plan JSONs,
+    `summary.json`, `gspo_reward_curves.csv` and the acceptance scripts are
+    committed under `results/baseline_acceptance_2026-12-25/`; TensorBoard
+    event files, live agent event streams, dashboard state and duplicate JSON
+    run configs are ignored by `results/.gitignore`. Full tables, commands and
+    limitations are in `REPORT.md`.
   - These are smoke-scale numbers only on tiny local datasets. **A longer
     Alpaca-scale GPU training run remains optional follow-up work**, not part
     of this baseline acceptance package. The protocol below lists the full
@@ -74,8 +76,9 @@ adaptive`). The implementation lives in
 
 The follow-up adds `outlier_divisor` as a second calibration dimension
 (`--activation-compression-outlier-divisors 0,64,32`; `0` disables exact outlier
-channels) and a 2-D greedy MCKP over `(bits, outlier divisor)`. The default
-candidate remains `(64,)`, and old version-1 plan files load with divisor 64.
+channels) and a greedy monotonic byte-saving selection over `(bits, outlier
+divisor)`. The default candidate remains `(64,)`, and old version-1 plan files
+load with divisor 64; `outlier_divisor=1` is rejected.
 
 - 3-seed Qwen3-0.6B SFT GPU ablation (same 48/16-row local data, 14 steps,
   `--adam-4bit`, RTX 5060 Ti 8 GB): fixed 1/64 vs adaptive `{0, 1/64, 1/32}`.
@@ -90,8 +93,10 @@ candidate remains `(64,)`, and old version-1 plan files load with divisor 64.
   0.502 vs 0.466, worst gradient error 0.8717% vs 0.9605% (adaptive uses the
   budget more fully; both within 1%).
 - Raw GPU ablation logs, plans, commands, summary JSON/CSV/markdown table:
-  `results/ablation_outlier_2026-12-25/`; detailed tables and discussion are in
-  `REPORT.md` and `docs/concepts/activation-compression.rst`.
+  `results/ablation_outlier_2026-12-25/` (bulky TensorBoard events, agent event
+  streams and dashboard state are omitted and ignored by `results/.gitignore`);
+  detailed tables and discussion are in `REPORT.md` and
+  `docs/concepts/activation-compression.rst`.
 
 ## Quick start
 
@@ -129,9 +134,10 @@ config = TrainerConfig(
 
 The outlier-divisor candidate is optional and defaults to `(64,)` (fixed 1/64
 outlier channels, preserving the original behavior). `0` disables exact outlier
-channels, `64` keeps 1/64 of the hidden channels exact, and `32` keeps 1/32;
-calibration searches all `bit width x divisor` combinations with a 2-D greedy
-multiple-choice knapsack.
+channels, every integer `>= 2` is a candidate divisor (`64` keeps 1/64 of the
+hidden channels exact, `32` keeps 1/32), and `1` is rejected; calibration
+searches all `bit width x divisor` combinations with a greedy monotonic
+byte-saving downgrade (each step must reduce stored bytes).
 
 Lower-level `RuntimeConfig` additionally exposes
 `activation_compression_candidate_bits` (default `(8, 4, 2)`),

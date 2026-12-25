@@ -58,13 +58,14 @@ def _parse_outlier_divisors(ctx, param, value):
     """Parse ``--activation-compression-outlier-divisors`` into an int tuple."""
 
     if isinstance(value, tuple):
-        return value
-    try:
-        parts = [int(part.strip()) for part in str(value).split(",") if part.strip()]
-    except ValueError as exc:
-        raise click.BadParameter("expected comma-separated non-negative integers such as 0,64,32") from exc
-    if not parts or any(part < 0 for part in parts):
-        raise click.BadParameter("expected a non-empty comma-separated list of non-negative integers")
+        parts = list(value)
+    else:
+        try:
+            parts = [int(part.strip()) for part in str(value).split(",") if part.strip()]
+        except ValueError as exc:
+            raise click.BadParameter("expected comma-separated integers that are 0 or >= 2, e.g. 0,64,32") from exc
+    if not parts or any(isinstance(part, bool) or not isinstance(part, int) or part < 0 or part == 1 for part in parts):
+        raise click.BadParameter("expected a non-empty comma-separated list of integers that are 0 or >= 2")
     return tuple(dict.fromkeys(parts))
 
 
