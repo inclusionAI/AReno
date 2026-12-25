@@ -9,7 +9,10 @@ adaptive`). The implementation lives in
 ## Status
 
 - CPU verification in this repository: `tests/test_activation_compression_cpu.py`
-  (45 tests) plus `verify_cpu.py` below. These run without a GPU.
+  (52 tests) plus `tests/test_trainer_api_cpu.py` (13 config/API tests; 65
+  passed together) and `verify_cpu.py` below. These run without a GPU. CUDA
+  regression coverage is in `tests/test_activation_compression_cuda.py`
+  (33 tests, all passed on 2026-12-25).
 - **GPU smoke and 3-seed acceptance checks passed (2026-12-25, WSL2 Ubuntu,
   RTX 5060 Ti 8 GB, CUDA 13.2, torch 2.16.0+cu132, AReno CUDA extension built
   for sm_120).** Ran
@@ -67,6 +70,29 @@ adaptive`). The implementation lives in
     of this baseline acceptance package. The protocol below lists the full
     target setup.
 
+## Outlier-divisor search (Direction A, 2026-12-25)
+
+The follow-up adds `outlier_divisor` as a second calibration dimension
+(`--activation-compression-outlier-divisors 0,64,32`; `0` disables exact outlier
+channels) and a 2-D greedy MCKP over `(bits, outlier divisor)`. The default
+candidate remains `(64,)`, and old version-1 plan files load with divisor 64.
+
+- 3-seed Qwen3-0.6B SFT GPU ablation (same 48/16-row local data, 14 steps,
+  `--adam-4bit`, RTX 5060 Ti 8 GB): fixed 1/64 vs adaptive `{0, 1/64, 1/32}`.
+  Mean final validation loss: fixed 7.426685 vs adaptive 7.449825 (+0.31%,
+  within the +2% guardrail); all calibration/held-out gradient errors <= 1%.
+  Mean stored/raw: fixed 0.9178 vs adaptive 0.9132 (0.46 points smaller, with
+  s0 compressing 6 slots instead of 5); mean wall time 172 s vs 402 s because
+  adaptive measures 9 options/slot instead of 3 (~3x calibration cost; per-step
+  time is dominated by GPU clock jitter at this 12-step window).
+- CPU frontier script `bytes_error_frontier.py` sweeps a heavy-tailed 256x512
+  BF16 tensor and compares fixed 1/64 vs adaptive on a 3-seed MLP: stored/raw
+  0.502 vs 0.466, worst gradient error 0.8717% vs 0.9605% (adaptive uses the
+  budget more fully; both within 1%).
+- Raw GPU ablation logs, plans, commands, summary JSON/CSV/markdown table:
+  `results/ablation_outlier_2026-12-25/`; detailed tables and discussion are in
+  `REPORT.md` and `docs/concepts/activation-compression.rst`.
+
 ## Quick start
 
 CLI, single GPU, dense text model, full-parameter training only:
@@ -80,7 +106,8 @@ areno train \
   --tp-size 1 --world-size 1 \
   --batch-size 2 --mini-bs 1 \
   --activation-compression adaptive \
-  --activation-compression-error-budget 0.01
+  --activation-compression-error-budget 0.01 \
+  --activation-compression-outlier-divisors 0,64,32
 ```
 
 SDK (`TrainerConfig`) accepts the same knobs:
@@ -96,11 +123,19 @@ config = TrainerConfig(
     world_size=1,
     activation_compression="adaptive",
     activation_compression_error_budget=0.01,
+    activation_compression_outlier_divisors=(0, 64, 32),
 )
 ```
 
+The outlier-divisor candidate is optional and defaults to `(64,)` (fixed 1/64
+outlier channels, preserving the original behavior). `0` disables exact outlier
+channels, `64` keeps 1/64 of the hidden channels exact, and `32` keeps 1/32;
+calibration searches all `bit width x divisor` combinations with a 2-D greedy
+multiple-choice knapsack.
+
 Lower-level `RuntimeConfig` additionally exposes
-`activation_compression_candidate_bits` (default `(8, 4, 2)`) and
+`activation_compression_candidate_bits` (default `(8, 4, 2)`),
+`activation_compression_outlier_divisors` (default `(64,)`) and
 `activation_compression_check_interval` (default `50` steps).
 
 Requirements: `backend=cuda`, one GPU (`tp_size=1`, `dp_size=1`), a dense model
@@ -111,14 +146,17 @@ for JEV, at the first train step).
 ## CPU verification
 
 ```bash
-pytest tests/test_activation_compression_cpu.py
+pytest tests/test_activation_compression_cpu.py tests/test_trainer_api_cpu.py
 python examples/activation_compression/verify_cpu.py --seeds 3 --budget 0.01
+python examples/activation_compression/bytes_error_frontier.py
 ```
 
 `verify_cpu.py` prints markdown tables for round-trip fidelity/byte accounting
-and gradient-sensitivity calibration on a tiny CPU MLP. They are sanity checks
-of the encoding and calibration logic, not a substitute for the GPU
-acceptance run.
+and gradient-sensitivity calibration on a tiny CPU MLP. `bytes_error_frontier.py`
+sweeps bit width x outlier divisor on a heavy-tailed synthetic tensor and
+compares fixed 1/64 vs adaptive `{0, 1/64, 1/32}` on a 3-seed MLP. They are
+sanity checks of the encoding, frontier and calibration logic, not a substitute
+for the GPU acceptance runs.
 
 ## GPU acceptance protocol
 

@@ -520,7 +520,7 @@ class TrainingManager:
         compressor.skipped_calibrations = 0
         bits = outcome.plan.bits
         logger.info(
-            "actc calibrated step=%d slots=%d compressed=%d rounds=%d calibration_error=%.4f%% validation_error=%s bits=%s",
+            "actc calibrated step=%d slots=%d compressed=%d rounds=%d calibration_error=%.4f%% validation_error=%s bits=%s outlier_divisors=%s",
             step,
             len(bits),
             sum(1 for value in bits if value != 16),
@@ -528,6 +528,7 @@ class TrainingManager:
             outcome.calibration_error * 100.0,
             "n/a" if outcome.validation_error is None else f"{outcome.validation_error * 100.0:.4f}%",
             bits,
+            outcome.plan.outlier_divisors,
         )
 
     def _measure_activation_compression(self, packs: list) -> tuple[float, float | None]:

@@ -93,6 +93,10 @@ class TrainerConfig:
     # CUDA backend's single-GPU, dense, full-parameter training path.
     activation_compression: Literal["none", "adaptive"] = field(default="none", kw_only=True)
     activation_compression_error_budget: float = field(default=0.01, kw_only=True)
+    # Candidate reciprocal outlier fractions for the 2-D MCKP: 0 disables exact
+    # outlier-channel preservation, 64 keeps 1/64 exact (legacy default), 32
+    # keeps 1/32.
+    activation_compression_outlier_divisors: tuple[int, ...] = field(default=(64,), kw_only=True)
     # Opt-in auxiliary MTP loss for checkpoints that ship MTP layers; None keeps
     # the layers unbuilt unless speculative decoding needs them.
     mtp_loss_scale: float | None = None
@@ -156,6 +160,13 @@ class TrainerConfig:
             raise ValueError("activation_compression must be one of: none, adaptive")
         if not 0.0 < self.activation_compression_error_budget <= 1.0:
             raise ValueError("activation_compression_error_budget must be in (0, 1]")
+        if not self.activation_compression_outlier_divisors or any(
+            isinstance(divisor, bool) or not isinstance(divisor, int) or divisor < 0
+            for divisor in self.activation_compression_outlier_divisors
+        ):
+            raise ValueError(
+                "activation_compression_outlier_divisors must be a non-empty tuple of non-negative integers"
+            )
         if self.activation_compression != "none":
             if self.backend != "cuda":
                 raise ValueError("activation compression requires backend=cuda")
@@ -304,6 +315,7 @@ class TrainerConfig:
                 "mtp_loss_scale": self.mtp_loss_scale,
                 "activation_compression": self.activation_compression,
                 "activation_compression_error_budget": self.activation_compression_error_budget,
+                "activation_compression_outlier_divisors": self.activation_compression_outlier_divisors,
             },
             lora=self.lora,
             reference_mode=self.reference_mode,
@@ -388,6 +400,7 @@ class RolloutTrainerConfig(TrainerConfig):
                 "rollout_routing_replay": self.rollout_routing_replay,
                 "activation_compression": self.activation_compression,
                 "activation_compression_error_budget": self.activation_compression_error_budget,
+                "activation_compression_outlier_divisors": self.activation_compression_outlier_divisors,
             },
             lora=self.lora,
             reference_mode=self.reference_mode,

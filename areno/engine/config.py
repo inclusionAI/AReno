@@ -99,6 +99,10 @@ class RuntimeConfig:
     activation_compression: Literal["none", "adaptive"] = field(default="none", kw_only=True)
     activation_compression_error_budget: float = field(default=0.01, kw_only=True)
     activation_compression_candidate_bits: tuple[int, ...] = field(default=(8, 4, 2), kw_only=True)
+    # Candidate reciprocal outlier fractions for the 2-D MCKP. 0 disables exact
+    # outlier-channel preservation; 64 keeps 1/64 of channels exact (legacy
+    # default), 32 keeps 1/32.
+    activation_compression_outlier_divisors: tuple[int, ...] = field(default=(64,), kw_only=True)
     activation_compression_check_interval: int = field(default=50, kw_only=True)
     decode_graph_buckets: list[int] = field(
         default_factory=lambda: [1, 2, 4, 8, 12, 16, 24, 32, 40, 48, 56, 64, 96, 128, 192, 256]
@@ -139,6 +143,13 @@ class RuntimeConfig:
             bits not in {8, 4, 2} for bits in self.activation_compression_candidate_bits
         ):
             raise ValueError("runtime.activation_compression_candidate_bits must be a non-empty subset of (8, 4, 2)")
+        if not self.activation_compression_outlier_divisors or any(
+            isinstance(divisor, bool) or not isinstance(divisor, int) or divisor < 0
+            for divisor in self.activation_compression_outlier_divisors
+        ):
+            raise ValueError(
+                "runtime.activation_compression_outlier_divisors must be a non-empty tuple of non-negative integers"
+            )
         if self.activation_compression_check_interval < 0:
             raise ValueError("runtime.activation_compression_check_interval must be non-negative")
         if self.activation_compression != "none" and self.device_type != "cuda":

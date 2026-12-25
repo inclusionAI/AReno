@@ -11,10 +11,12 @@ Encoding
     elements. Every group stores an FP32 minimum and step and ``bits``-wide
     unsigned codes (2, 4 or 8 bits) produced with unbiased stochastic rounding
     from a counter-based hash, so results are deterministic for a fixed seed.
-    The ``1 / OUTLIER_DIVISOR`` channels with the largest absolute value are
-    kept exactly in the original dtype and excluded from the group ranges,
-    because transformer hidden states carry a few channels orders of magnitude
-    larger than the rest.
+    With ``outlier_divisor > 0``, the ``1 / outlier_divisor`` channels with the
+    largest absolute value are kept exactly in the original dtype and excluded
+    from the group ranges, because transformer hidden states carry a few
+    channels orders of magnitude larger than the rest. ``outlier_divisor=0``
+    disables outlier extraction and quantizes every channel; the default
+    remains ``OUTLIER_DIVISOR`` (1/64) for backward compatibility.
 
 Eligibility
     Only floating, contiguous, at least 2-D tensors of at least ``min_numel``
@@ -24,15 +26,17 @@ Eligibility
     while no capture is active stay untouched.
 
 Plan
-    Which bit width each *slot* (the saved tensors numbered in forward order)
-    uses is the :class:`CompressionPlan`. ``adaptive`` plans come from
-    :func:`calibrate_plan`: every slot is compressed alone at each candidate
-    bit width to measure its gradient sensitivity (relative L2 change of all
-    parameter gradients), a greedy multiple-choice selection maximizes saved
-    bytes inside the error budget, and the assembled plan is measured on the
+    Which bit width and outlier divisor each *slot* (the saved tensors numbered
+    in forward order) uses is the :class:`CompressionPlan`. ``adaptive`` plans
+    come from :func:`calibrate_plan`: every slot is compressed alone at each
+    candidate ``(bit width, outlier divisor)`` option to measure its gradient
+    sensitivity (relative L2 change of all parameter gradients), a greedy
+    two-dimensional multiple-choice knapsack selection maximizes saved bytes
+    inside the error budget, and the assembled plan is measured on the
     calibration batch and a held-out batch. When either exceeds the budget the
     target is tightened and the selection repeats; an all-uncompressed plan is
-    always valid and is the final fallback.
+    always valid and is the final fallback. Plan files written by the original
+    bit-width-only version load with the legacy 1/64 divisor.
 
 Offload
     ``torch.autograd.graph.save_on_cpu`` installs its own saved-tensor hooks,
@@ -153,6 +157,7 @@ class PackedActivation:
     bits: int
     numel: int
     group_size: int = GROUP_SIZE
+    outlier_divisor: int = 0
     # Original device when the payload was moved to host memory; None otherwise.
     device: torch.device | None = None
 
@@ -216,8 +221,21 @@ def _unpack_codes(packed: torch.Tensor, bits: int, count: int) -> torch.Tensor:
     return torch.stack(columns, dim=1).reshape(-1)[:count]
 
 
-def quantize(x: torch.Tensor, bits: int, *, group_size: int = GROUP_SIZE, seed: int = 0) -> PackedActivation:
-    """Encode a floating tensor as group-wise ``bits``-wide codes plus FP32 ranges."""
+def quantize(
+    x: torch.Tensor,
+    bits: int,
+    *,
+    group_size: int = GROUP_SIZE,
+    outlier_divisor: int = OUTLIER_DIVISOR,
+    seed: int = 0,
+) -> PackedActivation:
+    """Encode a floating tensor as group-wise ``bits``-wide codes plus FP32 ranges.
+
+    ``outlier_divisor=0`` disables exact outlier-channel preservation; a
+    positive value keeps ``channels // outlier_divisor`` channels exact when the
+    trailing dimension is divisible by ``group_size`` (e.g. 64 -> 1/64 of the
+    channels, 32 -> 1/32).
+    """
 
     if bits not in SUPPORTED_BITS:
         raise ValueError(f"unsupported activation compression bits: {bits}")
@@ -227,6 +245,8 @@ def quantize(x: torch.Tensor, bits: int, *, group_size: int = GROUP_SIZE, seed: 
         raise ValueError("cannot compress an empty tensor")
     if group_size < 8 or group_size % 8:
         raise ValueError("group_size must be a positive multiple of 8")
+    if isinstance(outlier_divisor, bool) or not isinstance(outlier_divisor, int) or outlier_divisor < 0:
+        raise ValueError("outlier_divisor must be a non-negative integer")
     if not x.is_contiguous():
         x = x.contiguous()
     shape = tuple(x.shape)
@@ -238,9 +258,9 @@ def quantize(x: torch.Tensor, bits: int, *, group_size: int = GROUP_SIZE, seed: 
     outliers: torch.Tensor | None = None
     flat_mask: torch.Tensor | None = None
     channels = shape[-1] if x.ndim >= 2 else 0
-    if channels >= OUTLIER_DIVISOR and channels % group_size == 0:
+    if outlier_divisor > 0 and channels >= outlier_divisor and channels % group_size == 0:
         rows = numel // channels
-        outlier_k = channels // OUTLIER_DIVISOR
+        outlier_k = channels // outlier_divisor
         channel_max = x.reshape(rows, channels).abs().amax(dim=0)
         outlier_index = torch.topk(channel_max, outlier_k, sorted=False).indices.sort().values.to(torch.int32)
         outliers = x.reshape(rows, channels).index_select(1, outlier_index.to(torch.int64)).clone()
@@ -293,6 +313,7 @@ def quantize(x: torch.Tensor, bits: int, *, group_size: int = GROUP_SIZE, seed: 
         bits=bits,
         numel=numel,
         group_size=group_size,
+        outlier_divisor=outlier_divisor,
     )
 
 
@@ -311,10 +332,17 @@ def dequantize(packed: PackedActivation) -> torch.Tensor:
     return out
 
 
-def quantize_dequantize(x: torch.Tensor, bits: int, *, group_size: int = GROUP_SIZE, seed: int = 0) -> torch.Tensor:
+def quantize_dequantize(
+    x: torch.Tensor,
+    bits: int,
+    *,
+    group_size: int = GROUP_SIZE,
+    outlier_divisor: int = OUTLIER_DIVISOR,
+    seed: int = 0,
+) -> torch.Tensor:
     """Quantize and immediately rebuild ``x`` (the round-trip the hooks perform)."""
 
-    return dequantize(quantize(x, bits, group_size=group_size, seed=seed))
+    return dequantize(quantize(x, bits, group_size=group_size, outlier_divisor=outlier_divisor, seed=seed))
 
 
 @dataclass(slots=True)
@@ -328,6 +356,7 @@ class SlotRecord:
     elem_size: int
     bits: int
     raw_bytes: int
+    outlier_divisor: int = 0
     stored_bytes: int = 0
     codes_bytes: int = 0
     scale_bytes: int = 0
@@ -359,7 +388,7 @@ class _CaptureState:
         self,
         compressor: ActivationCompressor,
         model: nn.Module | None,
-        override: Callable[[int], int] | None,
+        override: Callable[[int], int | tuple[int, int]] | None,
     ):
         self.compressor = compressor
         self.override = override
@@ -417,17 +446,36 @@ class _CaptureState:
             return False
         return True
 
-    def _bits_for(self, index: int, shape: tuple[int, ...], dtype: str) -> int:
+    def _choice_for(self, index: int, shape: tuple[int, ...], dtype: str) -> tuple[int, int]:
+        """Return ``(bits, outlier_divisor)`` for one slot.
+
+        Calibration overrides may return either the legacy bit-width integer
+        (which uses the original 1/64 outlier divisor) or a ``(bits, divisor)``
+        tuple for a two-dimensional MCKP option.
+        """
+
         if self.override is not None:
-            bits = int(self.override(index))
-            return bits if bits in SUPPORTED_BITS else UNCOMPRESSED
+            raw = self.override(index)
+            if isinstance(raw, (tuple, list)):
+                if len(raw) != 2:
+                    raise ValueError("activation compression override tuple must be (bits, outlier_divisor)")
+                bits, divisor = int(raw[0]), int(raw[1])
+                if isinstance(raw[1], bool) or divisor < 0:
+                    raise ValueError("outlier_divisor must be a non-negative integer")
+            else:
+                bits, divisor = int(raw), OUTLIER_DIVISOR
+            if bits not in SUPPORTED_BITS:
+                return UNCOMPRESSED, 0
+            return bits, divisor
         plan = self.compressor.plan
         if plan is None or index >= len(plan.bits):
-            return UNCOMPRESSED
+            return UNCOMPRESSED, 0
         if not self._plan_matches(plan.signatures[index], shape, dtype):
             self.plan_mismatches += 1
-            return UNCOMPRESSED
-        return plan.bits[index]
+            return UNCOMPRESSED, 0
+        if plan.bits[index] == UNCOMPRESSED:
+            return UNCOMPRESSED, 0
+        return plan.bits[index], plan.outlier_divisors[index]
 
     @staticmethod
     def _plan_matches(expected: tuple[tuple[int, ...], str], shape: tuple[int, ...], dtype: str) -> bool:
@@ -449,7 +497,7 @@ class _CaptureState:
         index = len(self.slots)
         shape = tuple(tensor.shape)
         dtype_name = str(tensor.dtype).replace("torch.", "")
-        bits = self._bits_for(index, shape, dtype_name)
+        bits, outlier_divisor = self._choice_for(index, shape, dtype_name)
         numel = tensor.numel()
         elem_size = tensor.element_size()
         record = SlotRecord(
@@ -460,6 +508,7 @@ class _CaptureState:
             elem_size=elem_size,
             bits=bits,
             raw_bytes=numel * elem_size,
+            outlier_divisor=outlier_divisor if bits != UNCOMPRESSED else 0,
         )
         self.slots.append(record)
         if bits == UNCOMPRESSED:
@@ -469,6 +518,7 @@ class _CaptureState:
             tensor,
             bits,
             group_size=self.compressor.group_size,
+            outlier_divisor=outlier_divisor,
             seed=self.compressor.seed + index,
         )
         record.stored_bytes = packed.stored_bytes
@@ -531,6 +581,7 @@ def _payload_to_host(packed: PackedActivation) -> PackedActivation:
         bits=packed.bits,
         numel=packed.numel,
         group_size=packed.group_size,
+        outlier_divisor=packed.outlier_divisor,
         device=device,
     )
 
@@ -552,7 +603,13 @@ def _payload_to_device(packed: PackedActivation) -> PackedActivation:
 
 @dataclass(slots=True)
 class CompressionPlan:
-    """Per-slot bit widths chosen by calibration, keyed by slot signature."""
+    """Per-slot bit widths and outlier divisors chosen by calibration.
+
+    ``outlier_divisors`` matches ``bits`` positionally and defaults to the
+    legacy 1/64 divisor when omitted, so plans built by the original
+    bit-width-only code and version-1 plan files without per-slot divisors keep
+    their exact compression behavior.
+    """
 
     bits: list[int]
     signatures: list[tuple[tuple[int, ...], str]]
@@ -561,13 +618,23 @@ class CompressionPlan:
     validation_error: float | None = None
     step: int = 0
     rounds: int = 1
+    outlier_divisors: list[int] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if len(self.bits) != len(self.signatures):
             raise ValueError("plan bits and signatures must have the same length")
+        if not self.outlier_divisors:
+            self.outlier_divisors = [OUTLIER_DIVISOR] * len(self.bits)
+        else:
+            self.outlier_divisors = list(self.outlier_divisors)
+        if len(self.outlier_divisors) != len(self.bits):
+            raise ValueError("plan bits, outlier divisors and signatures must have the same length")
         for bits in self.bits:
             if bits != UNCOMPRESSED and bits not in SUPPORTED_BITS:
                 raise ValueError(f"unsupported bit width in plan: {bits}")
+        for divisor in self.outlier_divisors:
+            if isinstance(divisor, bool) or not isinstance(divisor, int) or divisor < 0:
+                raise ValueError(f"unsupported outlier divisor in plan: {divisor}")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -578,8 +645,8 @@ class CompressionPlan:
             "step": self.step,
             "rounds": self.rounds,
             "slots": [
-                {"shape": list(shape), "dtype": dtype, "bits": bits}
-                for bits, (shape, dtype) in zip(self.bits, self.signatures, strict=True)
+                {"shape": list(shape), "dtype": dtype, "bits": bits, "outlier_divisor": divisor}
+                for bits, divisor, (shape, dtype) in zip(self.bits, self.outlier_divisors, self.signatures, strict=True)
             ],
         }
 
@@ -591,19 +658,30 @@ class CompressionPlan:
         if not isinstance(slots, list):
             raise ValueError("activation compression plan is missing its slots")
         bits: list[int] = []
+        divisors: list[int] = []
         signatures: list[tuple[tuple[int, ...], str]] = []
         for slot in slots:
             shape = slot.get("shape")
             dtype = slot.get("dtype")
             value = slot.get("bits")
-            if not isinstance(shape, list) or not isinstance(dtype, str) or not isinstance(value, int):
+            divisor = slot.get("outlier_divisor", OUTLIER_DIVISOR)
+            if (
+                not isinstance(shape, list)
+                or not isinstance(dtype, str)
+                or not isinstance(value, int)
+                or not isinstance(divisor, int)
+                or isinstance(divisor, bool)
+                or divisor < 0
+            ):
                 raise ValueError("malformed activation compression plan slot")
             bits.append(value)
+            divisors.append(divisor)
             signatures.append((tuple(int(dim) for dim in shape), dtype))
         validation_error = data.get("validation_error")
         return cls(
             bits=bits,
             signatures=signatures,
+            outlier_divisors=divisors,
             error_budget=float(data.get("error_budget", 0.01)),
             calibration_error=float(data.get("calibration_error", 0.0)),
             validation_error=None if validation_error is None else float(validation_error),
@@ -620,6 +698,7 @@ class ActivationCompressor:
         *,
         error_budget: float = 0.01,
         candidate_bits: tuple[int, ...] = SUPPORTED_BITS,
+        candidate_outlier_divisors: tuple[int, ...] = (OUTLIER_DIVISOR,),
         group_size: int = GROUP_SIZE,
         min_numel: int = MIN_NUMEL,
         check_interval: int = 50,
@@ -633,6 +712,12 @@ class ActivationCompressor:
         for value in bits:
             if value not in SUPPORTED_BITS:
                 raise ValueError(f"unsupported candidate bit width: {value}")
+        divisors = tuple(sorted(set(int(value) for value in candidate_outlier_divisors), reverse=True))
+        if not divisors:
+            raise ValueError("at least one candidate outlier divisor is required")
+        for value in divisors:
+            if value < 0:
+                raise ValueError(f"unsupported candidate outlier divisor: {value}")
         if group_size < 8 or group_size % 8:
             raise ValueError("group_size must be a positive multiple of 8")
         if min_numel < group_size:
@@ -641,6 +726,7 @@ class ActivationCompressor:
             raise ValueError("check_interval must be non-negative")
         self.error_budget = float(error_budget)
         self.candidate_bits = bits
+        self.candidate_outlier_divisors = divisors
         self.group_size = int(group_size)
         self.min_numel = int(min_numel)
         self.check_interval = int(check_interval)
@@ -650,18 +736,25 @@ class ActivationCompressor:
         self.last_stats: dict[str, float] = {}
         self.active_state: _CaptureState | None = None
 
+    @property
+    def candidate_options(self) -> tuple[tuple[int, int], ...]:
+        """The 2-D MCKP options: every ``(bit width, outlier divisor)`` pair."""
+
+        return tuple((bits, divisor) for bits in self.candidate_bits for divisor in self.candidate_outlier_divisors)
+
     @contextmanager
     def capture(
         self,
         *,
         model: nn.Module | None = None,
-        override: Callable[[int], int] | None = None,
+        override: Callable[[int], int | tuple[int, int]] | None = None,
     ) -> Iterator[_CaptureState]:
         """Install the saved-tensor hooks for one training forward.
 
-        ``override`` maps a slot index to a bit width for calibration trials;
-        without it the current :attr:`plan` decides (uncalibrated slots stay
-        uncompressed).
+        ``override`` maps a slot index to either a bit width (legacy 1/64
+        outlier divisor) or a ``(bits, outlier_divisor)`` pair for calibration
+        trials; without it the current :attr:`plan` decides (uncalibrated
+        slots stay uncompressed).
         """
 
         global _ACTIVE
@@ -711,14 +804,18 @@ class ActivationCompressor:
 
 @dataclass(slots=True)
 class SlotSensitivity:
-    """Measured gradient sensitivity of one slot at each candidate bit width."""
+    """Measured gradient sensitivity of one slot at each quantization option.
+
+    ``errors`` and ``stored`` are keyed by ``(bits, outlier_divisor)`` options;
+    an ``outlier_divisor`` of 0 means outlier extraction is disabled.
+    """
 
     index: int
     shape: tuple[int, ...]
     dtype: str
     raw_bytes: int
-    errors: dict[int, float] = field(default_factory=dict)
-    stored: dict[int, int] = field(default_factory=dict)
+    errors: dict[tuple[int, int], float] = field(default_factory=dict)
+    stored: dict[tuple[int, int], int] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -755,42 +852,72 @@ def relative_grad_error(grads: dict[str, torch.Tensor], reference: dict[str, tor
     return math.sqrt(numerator / denominator)
 
 
-def _select_bits(sensitivities: list[SlotSensitivity], budget: float) -> list[int]:
-    """Greedy multiple-choice downgrade: spend the squared budget for bytes."""
+def _select_options(sensitivities: list[SlotSensitivity], budget: float) -> list[tuple[int, int]]:
+    """Greedy 2-D multiple-choice selection over (bits, outlier_divisor).
 
-    chosen = {item.index: UNCOMPRESSED for item in sensitivities}
+    Every slot starts uncompressed and repeatedly moves to the feasible option
+    with the largest saved-bytes / added-squared-error ratio until no option
+    fits the remaining squared error budget. ``outlier_divisor`` can trade exact
+    outlier-channel bytes (and metadata) against gradient error independently of
+    the bit width.
+    """
+
+    chosen = {item.index: (UNCOMPRESSED, 0) for item in sensitivities}
+    current_stored = {item.index: item.raw_bytes for item in sensitivities}
+    current_error = {item.index: 0.0 for item in sensitivities}
     spent = 0.0
     limit = budget * budget
     while True:
-        best: tuple[float, int, int, float] | None = None
+        best_key: tuple[float, int, float, int] | None = None
+        best: tuple[int, tuple[int, int], float, float, int] | None = None
         for item in sensitivities:
-            current = chosen[item.index]
-            lower = sorted((bits for bits in item.errors if bits < current), reverse=True)
-            if not lower:
-                continue
-            candidate = lower[0]
-            delta_error = max(item.errors[candidate] ** 2 - item.errors.get(current, 0.0) ** 2, 0.0)
-            if spent + delta_error > limit:
-                continue
-            saved = item.stored.get(current, item.raw_bytes) - item.stored.get(candidate, item.raw_bytes)
-            if saved <= 0:
-                continue
-            ratio = math.inf if delta_error <= 1e-18 else saved / delta_error
-            if best is None or ratio > best[0]:
-                best = (ratio, item.index, candidate, delta_error)
+            cur_stored = current_stored[item.index]
+            cur_error = current_error[item.index]
+            cur_error_sq = cur_error * cur_error
+            for option, error in item.errors.items():
+                if isinstance(option, int):
+                    normalized = (option, OUTLIER_DIVISOR)
+                    stored = item.stored.get(option, item.raw_bytes)
+                else:
+                    normalized = (int(option[0]), int(option[1]))
+                    stored = item.stored.get(option, item.raw_bytes)
+                saved = cur_stored - stored
+                if saved <= 0:
+                    continue
+                error_sq = error * error
+                delta_error = max(error_sq - cur_error_sq, 0.0)
+                new_spent = max(spent + error_sq - cur_error_sq, 0.0)
+                if new_spent > limit + 1e-18:
+                    continue
+                ratio = math.inf if delta_error <= 1e-18 else saved / delta_error
+                key = (ratio, saved, -error, -item.index)
+                if best_key is None or key > best_key:
+                    best_key = key
+                    best = (item.index, normalized, new_spent, error, stored)
         if best is None:
             break
-        chosen[best[1]] = best[2]
-        spent += best[3]
+        index, option, spent, error, stored = best
+        chosen[index] = option
+        current_error[index] = error
+        current_stored[index] = stored
     return [chosen[item.index] for item in sorted(sensitivities, key=lambda value: value.index)]
+
+
+def _select_bits(sensitivities: list[SlotSensitivity], budget: float) -> list[int]:
+    """Backward-compatible bit-width-only view of :func:`_select_options`."""
+
+    return [bits for bits, _ in _select_options(sensitivities, budget)]
 
 
 def calibrate_plan(
     compressor: ActivationCompressor,
-    run_trial: Callable[[Callable[[int], int] | None], tuple[dict[str, torch.Tensor], _CaptureState]],
+    run_trial: Callable[[Callable[[int], int | tuple[int, int]] | None], tuple[dict[str, torch.Tensor], _CaptureState]],
     *,
     step: int = 0,
-    run_holdout: Callable[[Callable[[int], int] | None], tuple[dict[str, torch.Tensor], _CaptureState]] | None = None,
+    run_holdout: Callable[
+        [Callable[[int], int | tuple[int, int]] | None], tuple[dict[str, torch.Tensor], _CaptureState]
+    ]
+    | None = None,
     logger: Callable[[str], None] | None = None,
 ) -> CalibrationOutcome:
     """Measure per-slot gradient sensitivity and select a plan inside the budget.
@@ -842,16 +969,20 @@ def calibrate_plan(
             skipped=True,
         )
     for slot in slots:
-        for bits in compressor.candidate_bits:
+        for bits, divisor in compressor.candidate_options:
             grads, state = run_trial(
-                lambda index, slot_index=slot.index, value=bits: value if index == slot_index else UNCOMPRESSED
+                lambda index, slot_index=slot.index, b=bits, d=divisor: (
+                    (b, d) if index == slot_index else (UNCOMPRESSED, 0)
+                )
             )
             if len(state.slots) != len(slots):
                 raise RuntimeError("activation compression calibration saw an unstable slot layout")
-            sensitivities[slot.index].errors[bits] = relative_grad_error(grads, base_grads)
-            sensitivities[slot.index].stored[bits] = state.slots[slot.index].stored_bytes
+            option = (bits, divisor)
+            sensitivities[slot.index].errors[option] = relative_grad_error(grads, base_grads)
+            sensitivities[slot.index].stored[option] = state.slots[slot.index].stored_bytes
         measured = " ".join(
-            f"{bits}bit={sensitivities[slot.index].errors[bits]:.4%}" for bits in compressor.candidate_bits
+            f"{bits}bit/{divisor}={sensitivities[slot.index].errors[(bits, divisor)]:.4%}"
+            for bits, divisor in compressor.candidate_options
         )
         note(f"actc sensitivity slot={slot.index} shape={tuple(slot.shape)} dtype={slot.dtype} {measured}")
 
@@ -869,24 +1000,28 @@ def calibrate_plan(
     signatures = [(slot.shape, slot.dtype) for slot in slots]
     target = float(compressor.error_budget)
     budget = target
+    choices = [(UNCOMPRESSED, 0)] * len(slots)
     bits = [UNCOMPRESSED] * len(slots)
+    divisors = [0] * len(slots)
     calibration_error = 0.0
     validation_error: float | None = None
     rounds = 0
     for rounds in range(1, PLAN_ROUNDS + 1):
-        bits = _select_bits(sensitivities, budget)
-        grads, _ = run_trial(lambda index, chosen=bits: chosen[index])
+        choices = _select_options(sensitivities, budget)
+        bits = [choice[0] for choice in choices]
+        divisors = [choice[1] for choice in choices]
+        grads, _ = run_trial(lambda index, chosen=choices: chosen[index])
         calibration_error = relative_grad_error(grads, base_grads)
         validation_error = None
         if run_holdout is not None and holdout_reference is not None:
-            holdout_grads, _ = run_holdout(lambda index, chosen=bits: chosen[index])
+            holdout_grads, _ = run_holdout(lambda index, chosen=choices: chosen[index])
             validation_error = relative_grad_error(holdout_grads, holdout_reference)
         worst = max(calibration_error, validation_error if validation_error is not None else 0.0)
         note(
             f"actc calibration round={rounds} budget={target:.4%} "
             f"calibration_error={calibration_error:.4%} "
             f"validation_error={'n/a' if validation_error is None else f'{validation_error:.4%}'} "
-            f"bits={bits}"
+            f"bits={bits} outlier_divisors={divisors}"
         )
         if worst <= target:
             break
@@ -898,7 +1033,9 @@ def calibrate_plan(
     else:
         # Ran out of rounds without meeting the budget: fall back to exact.
         if max(calibration_error, validation_error if validation_error is not None else 0.0) > target:
+            choices = [(UNCOMPRESSED, 0)] * len(slots)
             bits = [UNCOMPRESSED] * len(slots)
+            divisors = [0] * len(slots)
             calibration_error = 0.0
             validation_error = None if validation_error is None else 0.0
             note("actc calibration exhausted its rounds; falling back to uncompressed")
@@ -911,6 +1048,7 @@ def calibrate_plan(
         validation_error=validation_error,
         step=step,
         rounds=rounds,
+        outlier_divisors=list(divisors),
     )
     compressor.plan = plan
     return CalibrationOutcome(
@@ -924,9 +1062,12 @@ def calibrate_plan(
 
 def measure_plan_error(
     compressor: ActivationCompressor,
-    run_trial: Callable[[Callable[[int], int] | None], tuple[dict[str, torch.Tensor], _CaptureState]],
+    run_trial: Callable[[Callable[[int], int | tuple[int, int]] | None], tuple[dict[str, torch.Tensor], _CaptureState]],
     *,
-    run_holdout: Callable[[Callable[[int], int] | None], tuple[dict[str, torch.Tensor], _CaptureState]] | None = None,
+    run_holdout: Callable[
+        [Callable[[int], int | tuple[int, int]] | None], tuple[dict[str, torch.Tensor], _CaptureState]
+    ]
+    | None = None,
 ) -> tuple[float, float | None]:
     """Measure the current plan's gradient error against the uncompressed path."""
 

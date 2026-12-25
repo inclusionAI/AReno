@@ -427,14 +427,25 @@ in its description; flags for other algorithms are ignored.
 
 ``--activation-compression [none|adaptive]``
    Store floating activations saved for backward in a low-bit encoding on the
-   CUDA single-GPU dense full-parameter path. ``adaptive`` calibrates a
-   per-tensor bit width (8/4/2-bit or uncompressed) on the first step against
+   CUDA single-GPU dense full-parameter path. ``adaptive`` jointly calibrates a
+   per-tensor ``(bit width, outlier divisor)`` option (8/4/2-bit or
+   uncompressed, with the outlier divisor from
+   ``--activation-compression-outlier-divisors``) on the first step against
    the gradient error budget and periodically re-checks the plan. Default:
    ``none``. See :doc:`/concepts/activation-compression`.
 
 ``--activation-compression-error-budget FLOAT``
    Relative L2 gradient error budget for ``--activation-compression adaptive``.
    Default: ``0.01``.
+
+``--activation-compression-outlier-divisors INTS``
+   Comma-separated candidate outlier divisors for
+   ``--activation-compression adaptive`` (default: ``64``). A positive value
+   keeps ``1 / divisor`` of the hidden channels exact (``64`` keeps 1/64);
+   ``0`` disables exact outlier channels. ``CANDIDATE_BITS x divisors`` is
+   evaluated as a two-dimensional multiple-choice knapsack. For example
+   ``--activation-compression-outlier-divisors 0,64,32`` searches fixed
+   1/64, no-outlier and 1/32 alongside bit width.
 
 ``--mlx-compile-train-step / --no-mlx-compile-train-step``
    Enable compilation of the MLX loss/gradient function. Default: enabled.

@@ -4,8 +4,9 @@ Adaptive saved-activation compression
 CUDA training can opt in to storing the floating activations autograd saves
 for backward in a low-bit, GACT-style encoding instead of BF16/FP16/FP32. The
 default ``none`` leaves the existing save path untouched; ``adaptive`` picks a
-per-tensor bit width from gradient-sensitivity calibration under an error
-budget and falls back to uncompressed tensors when the budget cannot be met.
+per-tensor ``(bit width, outlier divisor)`` option from gradient-sensitivity
+calibration under an error budget and falls back to uncompressed tensors when
+the budget cannot be met.
 The forward math and the parameters being optimized are unchanged.
 
 This first version targets **one GPU, a dense text-only model and
@@ -15,14 +16,20 @@ updates are never compressed.
 CLI
 ---
 
-``areno train`` exposes two options:
+``areno train`` exposes three options:
 
 ``--activation-compression [none|adaptive]`` (default ``none``)
    Enable compression of floating activations saved for backward. ``adaptive``
-   calibrates bit widths on the first training step.
+   calibrates bit widths and outlier divisors on the first training step.
 
 ``--activation-compression-error-budget FLOAT`` (default ``0.01``)
    Maximum relative L2 gradient error for ``adaptive``.
+
+``--activation-compression-outlier-divisors INTS`` (default ``64``)
+   Comma-separated candidate outlier divisors. ``64`` keeps 1/64 of the hidden
+   channels exact, ``32`` keeps 1/32, and ``0`` disables exact outlier channels.
+   For example ``0,64,32`` enables a two-dimensional search over bit width and
+   outlier divisor.
 
 Example, Qwen3-0.6B SFT on a single GPU::
 
@@ -39,17 +46,20 @@ Example, Qwen3-0.6B SFT on a single GPU::
 SDK and runtime configuration
 -----------------------------
 
-``TrainerConfig`` accepts ``activation_compression="adaptive"`` and
-``activation_compression_error_budget``; both are also passed into the engine
-runtime by ``cuda_config()``. ``RuntimeConfig`` carries the same two fields plus
+``TrainerConfig`` accepts ``activation_compression="adaptive"``,
+``activation_compression_error_budget`` and
+``activation_compression_outlier_divisors``; all are also passed into the engine
+runtime by ``cuda_config()``. ``RuntimeConfig`` carries the same fields plus
 ``activation_compression_candidate_bits`` (default ``(8, 4, 2)``) and
 ``activation_compression_check_interval`` (default ``50`` training steps;
-``0`` disables periodic re-checks).
+``0`` disables periodic re-checks). The default outlier divisor candidate is
+``(64,)``, which keeps the original fixed 1/64 behavior.
 
 Configuration validation rejects:
 
 - modes other than ``none`` / ``adaptive``, budgets outside ``(0, 1]``,
-  empty or unsupported candidate bits, or negative check intervals;
+  empty or unsupported candidate bits, an empty/negative outlier-divisor
+  candidate (or booleans), or negative check intervals;
 - ``adaptive`` without ``backend=cuda`` / on non-CUDA devices;
 - more than one GPU (``tp_size != 1`` or ``dp_size != 1``);
 - LoRA/adapter training and MoE models (``model.num_experts`` set);
@@ -75,11 +85,13 @@ padded). Each group stores an FP32 minimum and step, and every element is
 stored as an 8-, 4- or 2-bit unsigned code. Codes are produced with unbiased
 stochastic rounding from a counter-based integer hash seeded by the compressor
 seed and the slot index, so packing is deterministic and reproducible without
-saving an RNG state. The ``1/64`` channels with the largest absolute value
-(``channels // 64`` columns when the last dimension is a multiple of 64) are
-treated as outliers and stored exactly in the original dtype; they are
-excluded from the group ranges. Reconstruction returns the original shape and
-dtype.
+saving an RNG state. With a positive ``outlier_divisor`` (default 64), the
+``1 / outlier_divisor`` channels with the largest absolute value
+(``channels // outlier_divisor`` columns when the last dimension is a multiple
+of 64) are treated as outliers and stored exactly in the original dtype; they
+are excluded from the group ranges. ``outlier_divisor=0`` disables outlier
+extraction and quantizes every channel. Reconstruction returns the original
+shape and dtype.
 
 Byte accounting counts the packed code bytes, FP32 scale/step bytes, outlier
 values plus their int32 indices, and the FP32 working buffer (``workspace``)
@@ -182,12 +194,13 @@ first microbatch, with the RNG state saved and restored around every trial:
 
 1. Run the trial forward/backward once with all tensors uncompressed to get the
    reference parameter gradients.
-2. Compress each slot alone at each candidate bit width (8, 4 and 2 by
-   default), run a trial and record the relative L2 error of all parameter
-   gradients against the reference. This gives a measured sensitivity curve per
-   slot instead of a heuristic.
-3. Greedily downgrade slots (multiple-choice knapsack over bytes saved per
-   squared error) while the summed squared error stays inside the budget.
+2. Compress each slot alone with every candidate ``(bit width, outlier
+   divisor)`` option (by default 8/4/2 bits at 1/64), run a trial and record
+   the relative L2 error of all parameter gradients against the reference. This
+   gives a measured sensitivity curve per slot instead of a heuristic.
+3. Greedily choose a ``(bit width, outlier divisor)`` option per slot
+   (two-dimensional multiple-choice knapsack over saved bytes per squared
+   error) while the summed squared error stays inside the budget.
 4. Run the assembled plan on the calibration batch and, when the payload has a
    second microbatch, on that held-out batch. If either error exceeds the
    budget, the internal target is tightened and selection repeats, up to six
@@ -196,9 +209,11 @@ first microbatch, with the RNG state saved and restored around every trial:
    both calibration and held-out errors stay inside budget the plan is kept
    (its step is refreshed); otherwise the plan is recalibrated from scratch.
 
-The resulting :class:`CompressionPlan` records the bit width and ``(shape,
-dtype)`` signature of every slot, the budget, both measured errors and the
-calibration step. Save it with ``ActivationCompressor.save_plan`` /
+The resulting :class:`CompressionPlan` records the bit width, outlier divisor
+and ``(shape, dtype)`` signature of every slot, the budget, both measured errors
+and the calibration step. Legacy version-1 plan files without per-slot
+``outlier_divisor`` fields load with ``64``; the default constructor uses the
+same 1/64 divisor. Save it with ``ActivationCompressor.save_plan`` /
 ``load_plan``; ``ArenoWorker.save_checkpoint`` writes
 ``activation_compression_plan.json`` next to the saved weights whenever a plan
 exists, and a resumed worker loads it from the checkpoint directory. A saved
@@ -210,7 +225,7 @@ A true architecture mismatch falls back to uncompressed storage for that slot
 and increments the mismatch counter reported in training metrics.
 
 Training logs include a line such as ``actc calibrated step=0 slots=...`` with
-the selected bits and calibration/held-out errors. Per-step metrics are merged
+the selected bits, outlier divisors and calibration/held-out errors. Per-step metrics are merged
 into the native training metrics as ``train/actc_slots``,
 ``train/actc_slots_compressed``, ``train/actc_raw_bytes``,
 ``train/actc_stored_bytes``, ``train/actc_codes_bytes``,
@@ -247,14 +262,22 @@ Verification status
 -------------------
 
 CPU tests (no GPU, no compiled extension) live in
-``tests/test_activation_compression_cpu.py`` and cover quantization and an
-independent bit-level reference decoder, byte accounting, stochastic-rounding
-unbiasedness, hook capture/exclusion rules, recompute boundaries, deduplication,
-payload release, offload-region switching, calibration/fallback/hold-out
-behaviour, plan serialization, configuration/CLI validation and trainer
-wiring. Run::
+``tests/test_activation_compression_cpu.py`` (52 tests) and
+``tests/test_trainer_api_cpu.py`` (13 configuration/API tests), and cover
+quantization and an independent bit-level reference decoder, byte accounting,
+stochastic-rounding unbiasedness, hook capture/exclusion rules, recompute
+boundaries, deduplication, payload release, offload-region switching,
+calibration/fallback/hold-out behaviour, two-dimensional option selection,
+legacy plan loading, configuration/CLI validation and trainer wiring. Run::
 
-    pytest tests/test_activation_compression_cpu.py
+    pytest tests/test_activation_compression_cpu.py tests/test_trainer_api_cpu.py
+
+CUDA regression tests (33 tests) in ``tests/test_activation_compression_cuda.py``
+check quantize/dequantize against a CPU reference decoder across BF16/FP16/FP32,
+8/4/2 bits and outlier divisors 0/32/64, byte/outlier counting, determinism,
+plan fallback and zero-gradient calibration::
+
+    pytest tests/test_activation_compression_cuda.py
 
 ``examples/activation_compression/verify_cpu.py`` prints the tables above and a
 small-MLP calibration check: on three seeds with a 1% budget, four of five slots
@@ -294,3 +317,14 @@ lengths. ``examples/activation_compression/README.md``,
 ``examples/activation_compression/REPORT.md`` and
 ``examples/activation_compression/results/baseline_acceptance_2026-12-25/``
 contain the exact commands, tables, raw logs and summary JSON.
+
+Outlier-divisor ablation (2026-12-25) extended the candidate space to
+``(bits, outlier divisor)`` and ran 3-seed Qwen3-0.6B SFT ablation (48 train /
+16 held-out local rows, 14 steps, ``--adam-4bit``) comparing fixed 1/64 with
+adaptive ``{0, 1/64, 1/32}``. Both modes stayed within the 1% gradient-error
+budget; mean final validation loss was 7.426685 (fixed) vs 7.449825 (adaptive,
++0.31%), mean stored/raw improved from 0.9178 to 0.9132 (s0 compressed 6 slots
+instead of 5, reaching 0.9275 -> 0.9141), and mean wall time was 172 s vs 402 s
+dominated by the one-time step-0 calibration (9 vs 3 options per slot). Raw
+logs, plans, commands and tables are under
+``examples/activation_compression/results/ablation_outlier_2026-12-25/``.

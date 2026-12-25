@@ -1,0 +1,300 @@
+{
+  "calibration_error": 0.008352905936028556,
+  "error_budget": 0.01,
+  "rounds": 1,
+  "slots": [
+    {
+      "bits": 8,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 8,
+      "dtype": "bfloat16",
+      "outlier_divisor": 64,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 8,
+      "dtype": "bfloat16",
+      "outlier_divisor": 64,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 8,
+      "dtype": "bfloat16",
+      "outlier_divisor": 64,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 8,
+      "dtype": "bfloat16",
+      "outlier_divisor": 32,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 8,
+      "dtype": "bfloat16",
+      "outlier_divisor": 64,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "outlier_divisor": 0,
+      "shape": [
+        1,
+        26,
+        1024
+      ]
+    }
+  ],
+  "step": 0,
+  "validation_error": 0.008271293150201631,
+  "version": 1
+}

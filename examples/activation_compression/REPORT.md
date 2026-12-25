@@ -243,3 +243,124 @@ normal 5/29 8-bit plan reported above.
   parity and native RL logprob/reward reporting, but does not replace a long
   Alpaca-scale training run. Early smoke outputs for GPT-2/Qwen remain under
   `/home/xiekai/areno_runs/{gpt2_*,qwen_*}` in WSL.
+
+## Direction A: outlier-divisor parameterization and 2-D MCKP
+
+This follow-up makes the exact-outlier fraction a calibrated dimension rather
+than a fixed 1/64 constant:
+
+- `quantize` / `quantize_dequantize` accept `outlier_divisor` (default 64;
+  `0` disables exact outlier channels; positive `d` keeps `channels // d`
+  channels exact when `channels >= d` and is divisible by the group size).
+  `PackedActivation` / `SlotRecord` carry the divisor, and offload round trips
+  preserve it.
+- `ActivationCompressor` accepts `candidate_outlier_divisors` (default `(64,)`)
+  and `candidate_options` enumerates every `(bits, divisor)` pair.
+  `calibrate_plan` measures every option per slot and `_select_options` runs a
+  2-D greedy multiple-choice knapsack (saved bytes per added squared gradient
+  error) over both axes; `_select_bits` remains as a compatibility wrapper.
+- `CompressionPlan` adds `outlier_divisors` at the end of the dataclass
+  (positional construction remains compatible). `to_dict` writes the per-slot
+  `outlier_divisor`; `from_dict` defaults missing fields in legacy v1 plans to
+  64 and rejects negative/non-int/bool values. `RuntimeConfig`,
+  `TrainerConfig`, both `cuda_config()` builders and the CLI
+  `--activation-compression-outlier-divisors` (comma-separated, default `64`)
+  wire the candidate list through the worker; the `actc calibrated` log line
+  appends `outlier_divisors=[...]`.
+
+### CPU byte-error frontier
+
+`examples/activation_compression/bytes_error_frontier.py` runs without a GPU.
+On a synthetic 256x512 BF16 tensor with three deliberately scaled heavy
+channels, divisor 0 removes 1,088 exact-outlier bytes but lifts 4-bit rel L2
+from 1.03% to 18.4%; divisor 32 adds 1/32-channel outliers for a small error
+improvement at 1.6% more bytes. The full sweep (9 rows) is printed by the
+script; Pareto points are 8-bit/1/64, 8-bit/1/32, 4-bit/1/64, 4-bit/1/32,
+2-bit/1/64, 2-bit/1/32 and 2-bit/off (2-bit/off is byte-cheapest because the
+quantization floor already dominates its error).
+
+| Single tensor (256x512 BF16) | 8-bit | 4-bit | 2-bit |
+| --- | --- | --- | --- |
+| stored/raw, 1/64 | 0.578 | 0.328 | 0.203 |
+| rel L2, 1/64 | 0.062% | 1.026% | 5.143% |
+| stored/raw, 1/32 | 0.594 | 0.344 | 0.219 |
+| rel L2, 1/32 | 0.061% | 1.014% | 5.079% |
+| stored/raw, off | 0.562 | 0.312 | 0.188 |
+| rel L2, off | 1.267% | 18.422% | 47.878% |
+
+On a 3-seed CPU MLP (budget 1%, `bytes_error_frontier.py` multi-slot section),
+fixed 1/64 chose stored/raw 0.502 with worst gradient error 0.8717%, while
+adaptive `{1/64, 1/32, off}` chose 0.466 with 0.9605%: the 2-D search spends
+more of the same error budget to switch whole slots to 8-bit/off or 8-bit/1/32.
+`verify_cpu.py` on the same MLP remains 4/5 slots at 8-bit, stored/raw 0.385,
+calibration/held-out errors 0.699-0.710% (legacy default unchanged).
+
+### GPU ablation: fixed 1/64 vs adaptive `{0, 1/64, 1/32}`
+
+Protocol: 3 seeds (0, 1, 2) x 2 modes = 6 runs, `Qwen3-0.6B` local checkpoint,
+48 train / 16 held-out rows, 14 steps, `--batch-size 2 --mini-bs 1
+--max-prompt-tokens 128 --max-new-tokens 64 --adam-4bit --eval-interval 7
+--eval-batches 8 --shuffle`, WSL2 Ubuntu, RTX 5060 Ti 8 GB (8151 MiB), CUDA
+13.2, torch 2.16.0+cu132. Both modes use `--activation-compression adaptive
+--activation-compression-error-budget 0.01`; `fixed64` fixes
+`--activation-compression-outlier-divisors 64` (3 options/slot), `adaptive`
+uses `0,64,32` (9 options/slot). All 6 runs exited 0; full command list is in
+`results/ablation_outlier_2026-12-25/run_ablation.sh` and each `memory.json`.
+Warmup steps 0-1; step timing summaries cover steps 2-13.
+
+| Run | Exit | Wall s | Step-0 train s | Mean step s | Stored/raw | Compressed slots | Outlier B | Final val loss | Cal / held-out grad err | Selected compressed options |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| s0_fixed64 | 0 | 182.0 | 124.2 | 2.403 | 0.9275 | 5 | 4,433 | 7.383990 | 0.7524% / 0.7492% | 8bit/1/64 x5 |
+| s0_adaptive | 0 | 425.4 | 367.6 | 2.561 | 0.9141 | 6 | 7,093 | 7.413552 | 0.8503% / 0.8368% | 8bit/1/64 x4, 8bit/1/32 x2 |
+| s1_fixed64 | 0 | 174.6 | 132.2 | 1.752 | 0.9130 | 6 | 5,312 | 7.462596 | 0.8357% / 0.8239% | 8bit/1/64 x6 |
+| s1_adaptive | 0 | 423.1 | 367.4 | 2.387 | 0.9130 | 6 | 5,312 | 7.486368 | 0.8353% / 0.8271% | 8bit/1/64 x4, 8bit/1/32 x1, 8bit/off x1 |
+| s2_fixed64 | 0 | 160.3 | 116.7 | 1.502 | 0.9130 | 6 | 5,248 | 7.433470 | 0.8239% / 0.8304% | 8bit/1/64 x6 |
+| s2_adaptive | 0 | 358.4 | 325.6 | 1.187 | 0.9124 | 6 | 4,373 | 7.449554 | 0.8305% / 0.8394% | 8bit/1/64 x5, 8bit/off x1 |
+
+| Mode | Seeds | Final val loss mean | Stored/raw mean | Mean step s | Mean wall s |
+| --- | --- | --- | --- | --- | --- |
+| fixed64 | 3 | 7.426685 | 0.9178 | 1.886 | 172.3 |
+| adaptive | 3 | 7.449825 | 0.9132 | 2.045 | 402.3 |
+
+Paired final validation-loss deltas (adaptive vs fixed): +0.400% (s0), +0.319%
+(s1), +0.216% (s2); mean +0.311%, well inside the +2% acceptance guardrail and
+computed on only 79 validation target tokens, so treat it as parity rather than
+a quality gain. All 6 calibration and held-out gradient errors are <= 1%;
+adaptive spends more of the budget (0.83-0.85% vs 0.75-0.84%) and selects mixed
+options: in s0 the extra budget lets it compress a 6th slot (stored/raw 0.9275
+-> 0.9141), s1 swaps one slot to off and one to 1/32 at identical total bytes
+(0.9130 tie), s2 drops one slot's outliers (0.9130 -> 0.9124). Aggregate
+stored/raw improves by 0.0046 absolute (0.50% relative of the stored fraction).
+The clear cost is one-time calibration: 9 options/slot vs 3 means roughly 3x
+more calibration trials (+229 s at step 0, wall 172 -> 402 s for this 14-step
+run). Per-step timing at 12 measured steps shows clock jitter across seeds
+(fixed 1.50-2.40 s, adaptive 1.19-2.56 s), so no per-step speed claim is made.
+At this short sequence length peak CUDA memory is dominated by weights and
+optimizer state and no peak reduction is claimed.
+
+Limitations: tiny local 48/16-row SFT smoke, 14 steps, one 8 GiB consumer GPU;
+no long Alpaca-scale run and no RL ablation for this follow-up; the GPU runs
+selected only 8-bit options, so 4/2-bit combinations are covered only by the
+CPU frontier and CUDA quantization/fallback tests; candidate divisors were
+limited to `{0, 64, 32}`. The full CPU suite (65 passed with trainer API),
+CUDA regression suite (33 passed), `ruff check` and `ruff format --check` pass.
+
+### Reproduce and artifacts
+
+```bash
+PYTHONPATH=. pytest tests/test_activation_compression_cpu.py tests/test_trainer_api_cpu.py -q
+PYTHONPATH=. pytest tests/test_activation_compression_cuda.py -q
+PYTHONPATH=. python examples/activation_compression/verify_cpu.py --seeds 3 --budget 0.01
+PYTHONPATH=. python examples/activation_compression/bytes_error_frontier.py
+PYTHONPATH=. python examples/activation_compression/acceptance/summarize_ablation.py \
+  /home/xiekai/areno_runs/ablation \
+  --out-dir examples/activation_compression/results/ablation_outlier_2026-12-25
+```
+
+Committed under
+`examples/activation_compression/results/ablation_outlier_2026-12-25/`:
+
+- `s{0,1,2}_{fixed64,adaptive}/`: `train.log`, `memory.json`,
+  `plan.json`, `metrics/` (validation JSONL, TensorBoard events, run config);
+- `summary.json`, `ablation_runs.csv`, `ablation_table.md`, `status.log`,
+  `run_ablation.sh`.

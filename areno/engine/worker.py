@@ -205,6 +205,7 @@ class ArenoWorker:
             self.activation_compressor = ActivationCompressor(
                 error_budget=config.runtime.activation_compression_error_budget,
                 candidate_bits=config.runtime.activation_compression_candidate_bits,
+                candidate_outlier_divisors=config.runtime.activation_compression_outlier_divisors,
                 check_interval=config.runtime.activation_compression_check_interval,
             )
             if config.model_path is not None and not config.dummy_load:

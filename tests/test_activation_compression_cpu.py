@@ -25,7 +25,7 @@ from areno.engine.runtime import activation_compression as ac
 # -- helpers ---------------------------------------------------------------
 
 
-def _expected_sizes(shape, dtype, bits):
+def _expected_sizes(shape, dtype, bits, outlier_divisor=ac.OUTLIER_DIVISOR):
     """Independently computed stored-byte breakdown for a contiguous tensor."""
 
     numel = math.prod(shape)
@@ -33,7 +33,11 @@ def _expected_sizes(shape, dtype, bits):
     groups = math.ceil(numel / group)
     padded = groups * group
     channels = shape[-1] if len(shape) >= 2 else 0
-    outlier_k = channels // ac.OUTLIER_DIVISOR if channels >= ac.OUTLIER_DIVISOR and channels % group == 0 else 0
+    outlier_k = (
+        channels // outlier_divisor
+        if outlier_divisor > 0 and channels >= outlier_divisor and channels % group == 0
+        else 0
+    )
     rows = numel // channels if outlier_k else 0
     elem = torch.empty(0, dtype=dtype).element_size()
     codes = padded * bits // 8
@@ -177,6 +181,53 @@ def test_quantize_rejects_invalid_inputs():
         ac.quantize(torch.empty(0), 4)
     with pytest.raises(ValueError):
         ac.quantize(torch.ones(8, 64), 4, group_size=12)
+    with pytest.raises(ValueError):
+        ac.quantize(torch.ones(8, 64), 4, outlier_divisor=-1)
+    with pytest.raises(ValueError):
+        ac.quantize(torch.ones(8, 64), 4, outlier_divisor=True)
+
+
+@pytest.mark.parametrize("bits", [8, 4, 2])
+def test_outlier_divisor_parameterizes_exact_channels_and_bytes(bits):
+    torch.manual_seed(12)
+    x = torch.randn(12, 256, dtype=torch.bfloat16)
+    x[:, 5] *= 200.0
+    x[:, 200] *= 200.0
+    packed_off = ac.quantize(x, bits, outlier_divisor=0)
+    packed_32 = ac.quantize(x, bits, outlier_divisor=32)
+    assert packed_off.outlier_index is None and packed_off.outliers is None
+    assert packed_off.outlier_bytes == 0 and packed_off.outlier_divisor == 0
+    assert packed_32.outlier_index.numel() == 8 and packed_32.outlier_divisor == 32
+    expected = torch.topk(x.abs().amax(dim=0).float(), 8).indices.sort().values
+    assert torch.equal(packed_32.outlier_index.long(), expected)
+    rebuilt_32 = ac.dequantize(packed_32)
+    assert torch.equal(rebuilt_32, _reference_decode(packed_32))
+    assert torch.equal(rebuilt_32[:, expected], x[:, expected])
+    expected_off = _expected_sizes(tuple(x.shape), x.dtype, bits, outlier_divisor=0)
+    expected_32 = _expected_sizes(tuple(x.shape), x.dtype, bits, outlier_divisor=32)
+    assert packed_off.stored_bytes == expected_off["stored_bytes"]
+    assert packed_32.stored_bytes == expected_32["stored_bytes"]
+    assert packed_off.stored_bytes < ac.quantize(x, bits).stored_bytes < packed_32.stored_bytes
+
+
+def test_outlier_divisor_default_matches_legacy_64_and_large_divisor_disables():
+    torch.manual_seed(13)
+    x = torch.randn(8, 128, dtype=torch.float32)
+    x[:, 3] *= 300.0
+    legacy = ac.quantize(x, 4)
+    explicit = ac.quantize(x, 4, outlier_divisor=64)
+    assert torch.equal(legacy.codes, explicit.codes)
+    assert torch.equal(legacy.minimum, explicit.minimum)
+    assert torch.equal(legacy.step, explicit.step)
+    assert torch.equal(legacy.outlier_index, explicit.outlier_index)
+    assert torch.equal(legacy.outliers, explicit.outliers)
+    assert legacy.outlier_divisor == 64 and explicit.outlier_divisor == 64
+    none_extracted = ac.quantize(x, 4, outlier_divisor=512)
+    assert none_extracted.outlier_index is None and none_extracted.outliers is None
+    assert torch.equal(
+        ac.quantize_dequantize(x, 4, outlier_divisor=32),
+        ac.dequantize(ac.quantize(x, 4, outlier_divisor=32)),
+    )
 
 
 def test_non_contiguous_input_is_copied_not_mutated():
@@ -358,6 +409,34 @@ def test_plan_is_used_signature_checked_and_falls_back():
     assert all(slot.bits == ac.UNCOMPRESSED for slot in wrong_dtype.slots)
 
 
+def test_capture_applies_plan_outlier_divisors_and_tuple_override():
+    torch.manual_seed(5)
+    model = _TinyNet()
+    batch = torch.randn(256, 64)
+    with ac.ActivationCompressor(min_numel=4096).capture(model=model, override=lambda index: (4, 0)) as state:
+        model(batch)
+    assert [(slot.bits, slot.outlier_divisor) for slot in state.slots] == [(4, 0)] * 3
+    assert all(slot.outlier_bytes == 0 for slot in state.slots)
+    signatures = [(slot.shape, slot.dtype) for slot in state.slots]
+
+    compressor = ac.ActivationCompressor(min_numel=4096)
+    compressor.plan = ac.CompressionPlan(
+        bits=[4, 8, 4],
+        signatures=signatures,
+        outlier_divisors=[32, 0, 64],
+    )
+    with compressor.capture(model=model) as planned:
+        model(batch)
+    assert [(slot.bits, slot.outlier_divisor) for slot in planned.slots] == [(4, 32), (8, 0), (4, 64)]
+    assert planned.metrics()["actc_outlier_bytes"] > 0
+    # A legacy bit-only plan defaults to the 1/64 divisor.
+    compressor.plan = ac.CompressionPlan(bits=[4, 8, 4], signatures=signatures)
+    assert compressor.plan.outlier_divisors == [64, 64, 64]
+    with compressor.capture(model=model) as legacy:
+        model(batch)
+    assert all(slot.outlier_divisor == 64 for slot in legacy.slots)
+
+
 def test_uncalibrated_capture_stores_exact_tensors():
     model = _TinyNet()
     compressor = ac.ActivationCompressor(min_numel=4096)
@@ -472,7 +551,7 @@ def test_decoder_offload_defers_to_capture_hooks(monkeypatch):
 class _CalibrationHarness:
     """Two-batch calibration fixture around a tiny model."""
 
-    def __init__(self, budget=0.05, candidate_bits=(8, 4)):
+    def __init__(self, budget=0.05, candidate_bits=(8, 4), candidate_outlier_divisors=(ac.OUTLIER_DIVISOR,)):
         torch.manual_seed(9)
         self.model = _TinyNet()
         self.batches = [torch.randn(256, 64), torch.randn(256, 64)]
@@ -480,6 +559,7 @@ class _CalibrationHarness:
         self.compressor = ac.ActivationCompressor(
             error_budget=budget,
             candidate_bits=candidate_bits,
+            candidate_outlier_divisors=candidate_outlier_divisors,
             min_numel=4096,
         )
 
@@ -527,11 +607,52 @@ def test_calibration_selects_plan_inside_budget():
     assert outcome.calibration_error <= harness.compressor.error_budget
     assert outcome.validation_error is not None and outcome.validation_error <= harness.compressor.error_budget
     for slot in outcome.sensitivities:
-        assert set(slot.errors) == {8, 4}
-        assert slot.errors[8] < slot.errors[4]
-        assert slot.stored[8] < slot.raw_bytes and slot.stored[4] < slot.stored[8]
+        assert set(slot.errors) == {(8, 64), (4, 64)}
+        assert set(slot.stored) == {(8, 64), (4, 64)}
+        assert slot.errors[(8, 64)] < slot.errors[(4, 64)]
+        assert slot.stored[(8, 64)] < slot.raw_bytes and slot.stored[(4, 64)] < slot.stored[(8, 64)]
+    assert set(plan.outlier_divisors) == {64}
     assert plan.calibration_error == pytest.approx(outcome.calibration_error)
     assert plan.validation_error == pytest.approx(outcome.validation_error)
+
+
+def test_select_options_uses_both_bit_width_and_outlier_divisor():
+    sensitivity = ac.SlotSensitivity(index=0, shape=(8, 64), dtype="float32", raw_bytes=100)
+    sensitivity.errors = {(8, 32): 0.10, (8, 64): 0.20, (8, 0): 0.30, (4, 64): 0.50}
+    sensitivity.stored = {(8, 32): 65, (8, 64): 55, (8, 0): 40, (4, 64): 30}
+    # Budget 0.35 can afford divisor 0 after favouring the low-error 1/32 point.
+    assert ac._select_options([sensitivity], 0.35) == [(8, 0)]
+    # Budget 0.25 stops at the 1/64 point instead of either the 1/32 or 0 point.
+    assert ac._select_options([sensitivity], 0.25) == [(8, 64)]
+    # A tiny budget cannot afford any option, so the slot stays exact.
+    assert ac._select_options([sensitivity], 0.05) == [(ac.UNCOMPRESSED, 0)]
+    # With enough budget the cheapest option (4-bit, divisor 64 here) is used.
+    assert ac._select_options([sensitivity], 1.0) == [(4, 64)]
+
+
+def test_calibration_measures_two_dimensional_options():
+    harness = _CalibrationHarness(budget=0.2, candidate_bits=(8, 4), candidate_outlier_divisors=(0, 64, 32))
+    outcome = harness.calibrate()
+    options = {(8, 0), (8, 64), (8, 32), (4, 0), (4, 64), (4, 32)}
+    for slot in outcome.sensitivities:
+        assert set(slot.errors) == options
+        assert set(slot.stored) == options
+        for bits in (8, 4):
+            assert slot.stored[(bits, 0)] < slot.stored[(bits, 64)] < slot.stored[(bits, 32)]
+    plan = outcome.plan
+    assert len(plan.outlier_divisors) == len(plan.bits) == len(outcome.sensitivities)
+    assert set(plan.outlier_divisors) <= {0, 32, 64}
+    assert any(bits != ac.UNCOMPRESSED for bits in plan.bits)
+    assert outcome.calibration_error <= harness.compressor.error_budget
+    assert outcome.validation_error is not None and outcome.validation_error <= harness.compressor.error_budget
+    assert ac.CompressionPlan.from_dict(plan.to_dict()) == plan
+    saved = sum(
+        slot.stored[(bits, divisor)]
+        for slot, bits, divisor in zip(outcome.sensitivities, plan.bits, plan.outlier_divisors, strict=True)
+        if bits != ac.UNCOMPRESSED
+    )
+    raw = sum(slot.raw_bytes for slot in outcome.sensitivities)
+    assert saved < raw
 
 
 def test_calibration_validates_on_holdout_with_different_leading_dims():
@@ -635,10 +756,36 @@ def test_plan_serialization_roundtrip(tmp_path):
     assert harness.compressor.save_plan(path) == path
     assert json.loads(path.read_text())["version"] == ac.STATE_VERSION
     assert json.loads(path.read_text())["slots"][0]["bits"] == plan.bits[0]
+    assert json.loads(path.read_text())["slots"][0]["outlier_divisor"] == plan.outlier_divisors[0]
 
     restored = ac.ActivationCompressor(error_budget=harness.compressor.error_budget)
     assert restored.load_plan(path) is True
     assert restored.plan == plan
+
+    # Version-1 plans written before per-slot divisors load with the legacy 1/64 divisor.
+    legacy = {
+        "version": 1,
+        "error_budget": 0.01,
+        "calibration_error": 0.001,
+        "validation_error": None,
+        "step": 4,
+        "rounds": 1,
+        "slots": [
+            {"shape": [256, 64], "dtype": "float32", "bits": 4},
+            {"shape": [256, 64], "dtype": "float32", "bits": 16},
+        ],
+    }
+    legacy_plan = ac.CompressionPlan.from_dict(legacy)
+    assert legacy_plan.outlier_divisors == [64, 64]
+    assert legacy_plan.bits == [4, 16]
+
+    # New plans can round-trip arbitrary per-slot divisors.
+    mixed = ac.CompressionPlan(
+        bits=[4, 8, 16],
+        signatures=[((256, 64), "float32")] * 3,
+        outlier_divisors=[0, 32, 64],
+    )
+    assert ac.CompressionPlan.from_dict(mixed.to_dict()) == mixed
 
     # A stricter run refuses a looser saved plan; a missing file is simply False.
     stricter = ac.ActivationCompressor(error_budget=plan.error_budget / 2)
@@ -654,10 +801,22 @@ def test_plan_rejects_unknown_version_and_malformed_slots(tmp_path):
         ac.CompressionPlan.from_dict({"version": 1})
     with pytest.raises(ValueError, match="malformed"):
         ac.CompressionPlan.from_dict({"version": 1, "slots": [{"shape": [4], "dtype": "float32"}]})
+    with pytest.raises(ValueError, match="malformed"):
+        ac.CompressionPlan.from_dict(
+            {"version": 1, "slots": [{"shape": [4, 64], "dtype": "float32", "bits": 4, "outlier_divisor": -1}]}
+        )
+    with pytest.raises(ValueError, match="malformed"):
+        ac.CompressionPlan.from_dict(
+            {"version": 1, "slots": [{"shape": [4, 64], "dtype": "float32", "bits": 4, "outlier_divisor": "64"}]}
+        )
     with pytest.raises(ValueError, match="unsupported bit width"):
         ac.CompressionPlan(bits=[3], signatures=[((4, 64), "float32")])
     with pytest.raises(ValueError, match="same length"):
         ac.CompressionPlan(bits=[4], signatures=[])
+    with pytest.raises(ValueError, match="same length"):
+        ac.CompressionPlan(bits=[4], signatures=[((4, 64), "float32")], outlier_divisors=[64, 32])
+    with pytest.raises(ValueError, match="unsupported outlier divisor"):
+        ac.CompressionPlan(bits=[4], signatures=[((4, 64), "float32")], outlier_divisors=[-1])
     with pytest.raises(RuntimeError, match="no activation compression plan"):
         ac.ActivationCompressor().save_plan(tmp_path / "plan.json")
 
@@ -671,6 +830,10 @@ def test_compressor_validates_arguments():
         ac.ActivationCompressor(candidate_bits=())
     with pytest.raises(ValueError):
         ac.ActivationCompressor(candidate_bits=(3,))
+    with pytest.raises(ValueError):
+        ac.ActivationCompressor(candidate_outlier_divisors=())
+    with pytest.raises(ValueError):
+        ac.ActivationCompressor(candidate_outlier_divisors=(-1,))
     with pytest.raises(ValueError):
         ac.ActivationCompressor(group_size=12)
     with pytest.raises(ValueError):
@@ -686,13 +849,24 @@ def test_runtime_config_activation_compression_validation():
     runtime = RuntimeConfig(activation_compression="adaptive", activation_compression_error_budget=0.02)
     assert runtime.activation_compression == "adaptive"
     assert runtime.activation_compression_candidate_bits == (8, 4, 2)
+    assert runtime.activation_compression_outlier_divisors == (64,)
     assert runtime.activation_compression_check_interval == 50
+    custom = RuntimeConfig(
+        activation_compression="adaptive",
+        activation_compression_error_budget=0.02,
+        activation_compression_outlier_divisors=(0, 64, 32),
+    )
+    assert custom.activation_compression_outlier_divisors == (0, 64, 32)
     with pytest.raises(ValueError, match="activation_compression must be"):
         RuntimeConfig(activation_compression="fast")
     with pytest.raises(ValueError, match="error_budget"):
         RuntimeConfig(activation_compression="adaptive", activation_compression_error_budget=0.0)
     with pytest.raises(ValueError, match="candidate_bits"):
         RuntimeConfig(activation_compression="adaptive", activation_compression_candidate_bits=(16,))
+    with pytest.raises(ValueError, match="outlier_divisors"):
+        RuntimeConfig(activation_compression="adaptive", activation_compression_outlier_divisors=())
+    with pytest.raises(ValueError, match="outlier_divisors"):
+        RuntimeConfig(activation_compression="adaptive", activation_compression_outlier_divisors=(-1,))
     with pytest.raises(ValueError, match="check_interval"):
         RuntimeConfig(activation_compression="adaptive", activation_compression_check_interval=-1)
     with pytest.raises(ValueError, match="requires CUDA"):
@@ -727,13 +901,16 @@ def test_trainer_config_maps_activation_compression_into_runtime():
         world_size=1,
         activation_compression="adaptive",
         activation_compression_error_budget=0.02,
+        activation_compression_outlier_divisors=(0, 64, 32),
     )
     runtime = config.cuda_config().runtime
     assert runtime["activation_compression"] == "adaptive"
     assert runtime["activation_compression_error_budget"] == 0.02
+    assert runtime["activation_compression_outlier_divisors"] == (0, 64, 32)
     plain = TrainerConfig(algo="sft", ckpt="actor", dataset_path="dataset", backend="cuda", tp_size=1, world_size=1)
     assert plain.cuda_config().runtime["activation_compression"] == "none"
     assert plain.cuda_config().runtime["activation_compression_error_budget"] == 0.01
+    assert plain.cuda_config().runtime["activation_compression_outlier_divisors"] == (64,)
     with pytest.raises(ValueError, match="activation_compression must be"):
         TrainerConfig(algo="sft", ckpt="actor", dataset_path="dataset", activation_compression="invalid")
     with pytest.raises(ValueError, match="error_budget"):
@@ -743,6 +920,14 @@ def test_trainer_config_maps_activation_compression_into_runtime():
             dataset_path="dataset",
             activation_compression="adaptive",
             activation_compression_error_budget=0.0,
+        )
+    with pytest.raises(ValueError, match="outlier_divisors"):
+        TrainerConfig(
+            algo="sft",
+            ckpt="actor",
+            dataset_path="dataset",
+            activation_compression="adaptive",
+            activation_compression_outlier_divisors=(),
         )
     with pytest.raises(ValueError, match="requires backend=cuda"):
         TrainerConfig(
@@ -767,23 +952,39 @@ def test_cli_exposes_activation_compression_options():
     group = dict(train_cli.TRAIN_OPTION_GROUPS)["Train"]
     assert "activation_compression" in group
     assert "activation_compression_error_budget" in group
+    assert "activation_compression_outlier_divisors" in group
     params = {param.name: param for param in train_cli.train_command.params}
     mode_option = params["activation_compression"]
     assert mode_option.default == "none"
     assert isinstance(mode_option.type, click.Choice) and set(mode_option.type.choices) == {"none", "adaptive"}
     budget_option = params["activation_compression_error_budget"]
     assert budget_option.default == 0.01 and budget_option.type is click.FLOAT
+    divisor_option = params["activation_compression_outlier_divisors"]
+    assert divisor_option.default == "64"
     with train_cli.train_command.make_context("train", []) as context:
         assert context.params["activation_compression"] == "none"
         assert context.params["activation_compression_error_budget"] == 0.01
+        assert context.params["activation_compression_outlier_divisors"] == (64,)
     with train_cli.train_command.make_context(
         "train",
-        ["--activation-compression", "adaptive", "--activation-compression-error-budget", "0.02"],
+        [
+            "--activation-compression",
+            "adaptive",
+            "--activation-compression-error-budget",
+            "0.02",
+            "--activation-compression-outlier-divisors",
+            "0,64,32",
+        ],
     ) as context:
         assert context.params["activation_compression"] == "adaptive"
         assert context.params["activation_compression_error_budget"] == 0.02
+        assert context.params["activation_compression_outlier_divisors"] == (0, 64, 32)
     with pytest.raises(click.BadParameter):
         train_cli.train_command.make_context("train", ["--activation-compression", "bogus"])
+    with pytest.raises(click.BadParameter):
+        train_cli.train_command.make_context("train", ["--activation-compression-outlier-divisors", "0,not-an-int"])
+    with pytest.raises(click.BadParameter):
+        train_cli.train_command.make_context("train", ["--activation-compression-outlier-divisors", "0,-1"])
 
 
 # -- trainer wiring --------------------------------------------------------

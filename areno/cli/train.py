@@ -54,6 +54,20 @@ def config_from_hf(model_path: str):
     return load_config(model_path)
 
 
+def _parse_outlier_divisors(ctx, param, value):
+    """Parse ``--activation-compression-outlier-divisors`` into an int tuple."""
+
+    if isinstance(value, tuple):
+        return value
+    try:
+        parts = [int(part.strip()) for part in str(value).split(",") if part.strip()]
+    except ValueError as exc:
+        raise click.BadParameter("expected comma-separated non-negative integers such as 0,64,32") from exc
+    if not parts or any(part < 0 for part in parts):
+        raise click.BadParameter("expected a non-empty comma-separated list of non-negative integers")
+    return tuple(dict.fromkeys(parts))
+
+
 def flash_attention_unsupported_gpu_reason(devices):
     """Resolve CUDA capability lazily so MLX-only imports do not require Torch."""
 
@@ -155,6 +169,7 @@ TRAIN_OPTION_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "sft_output_recompute",
             "activation_compression",
             "activation_compression_error_budget",
+            "activation_compression_outlier_divisors",
             "mlx_compile_train_step",
             "mtp_loss_scale",
             "lora_rank",
@@ -1029,6 +1044,7 @@ def _trainer_config_from_args(args) -> TrainerConfig:
         "sft_output_recompute": getattr(args, "sft_output_recompute", None),
         "activation_compression": getattr(args, "activation_compression", "none"),
         "activation_compression_error_budget": getattr(args, "activation_compression_error_budget", 0.01),
+        "activation_compression_outlier_divisors": getattr(args, "activation_compression_outlier_divisors", (64,)),
         "clip_gradients": getattr(args, "clip_gradients", True),
         "adam_bias_correction": getattr(args, "adam_bias_correction", True),
         "seed": getattr(args, "seed", None),
@@ -1526,6 +1542,7 @@ def _training_config_settings(config: TrainerConfig) -> dict:
                 "sft_output_recompute",
                 "activation_compression",
                 "activation_compression_error_budget",
+                "activation_compression_outlier_divisors",
                 "keep_rollout_state",
                 "optimizer_state_offload",
                 "optimizer_state_offload_dir",
@@ -2212,7 +2229,15 @@ def _dataset_builder_for_suffix(suffix: str) -> str:
     type=float,
     default=0.01,
     show_default=True,
-    help="Relative L2 gradient error budget used to select bit widths for --activation-compression adaptive.",
+    help="Relative L2 gradient error budget used to select compression options for --activation-compression adaptive.",
+)
+@click.option(
+    "--activation-compression-outlier-divisors",
+    type=str,
+    default="64",
+    show_default=True,
+    callback=_parse_outlier_divisors,
+    help="Comma-separated candidate reciprocal outlier fractions for adaptive compression (0 disables exact outlier channels; 64=1/64, 32=1/32).",
 )
 @click.option(
     "--drop-rollout-state",

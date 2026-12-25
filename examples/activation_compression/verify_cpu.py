@@ -100,7 +100,8 @@ def calibration_rows(seeds, budget):
         plan = outcome.plan
         compressed = sum(1 for bits in plan.bits if bits != ac.UNCOMPRESSED)
         stored = sum(
-            slot.stored.get(bits, slot.raw_bytes) for slot, bits in zip(outcome.sensitivities, plan.bits, strict=True)
+            slot.raw_bytes if bits == ac.UNCOMPRESSED else slot.stored[(bits, divisor)]
+            for slot, bits, divisor in zip(outcome.sensitivities, plan.bits, plan.outlier_divisors, strict=True)
         )
         raw = sum(slot.raw_bytes for slot in outcome.sensitivities)
         rows.append(
@@ -108,6 +109,20 @@ def calibration_rows(seeds, budget):
                 "seed": seed,
                 "slots": len(plan.bits),
                 "bits": {bits: plan.bits.count(bits) for bits in (8, 4, 2, 16) if plan.bits.count(bits)},
+                "outlier_divisors": {
+                    divisor: sum(
+                        1
+                        for bits, value in zip(plan.bits, plan.outlier_divisors, strict=True)
+                        if bits != ac.UNCOMPRESSED and value == divisor
+                    )
+                    for divisor in sorted(
+                        {
+                            value
+                            for bits, value in zip(plan.bits, plan.outlier_divisors, strict=True)
+                            if bits != ac.UNCOMPRESSED
+                        }
+                    )
+                },
                 "compressed": compressed,
                 "stored_fraction": stored / raw,
                 "calibration_error": outcome.calibration_error,
@@ -168,12 +183,23 @@ def main():
     rows = calibration_rows(args.seeds, args.budget)
     print(
         _table(
-            ["seed", "slots", "bit histogram", "compressed", "stored/raw", "calibration err", "held-out err", "rounds"],
+            [
+                "seed",
+                "slots",
+                "bit histogram",
+                "divisor histogram",
+                "compressed",
+                "stored/raw",
+                "calibration err",
+                "held-out err",
+                "rounds",
+            ],
             [
                 (
                     row["seed"],
                     row["slots"],
                     " ".join(f"{bits}b:{count}" for bits, count in row["bits"].items()),
+                    " ".join(f"{divisor}:{count}" for divisor, count in row["outlier_divisors"].items()),
                     row["compressed"],
                     f"{row['stored_fraction']:.3f}",
                     f"{row['calibration_error']:.4%}",
