@@ -1,0 +1,7 @@
+seed=0 mode=none rc=0
+seed=0 mode=adaptive rc=0
+seed=1 mode=none rc=0
+seed=1 mode=adaptive rc=0
+seed=2 mode=none rc=0
+seed=2 mode=adaptive rc=0
+ALL_DONE

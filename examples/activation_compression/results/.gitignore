@@ -1,0 +1,5 @@
+# Keep plain-text training logs; bulky/regenerable runtime streams are ignored.
+!*.log
+events.out.tfevents.*
+agent_events.*.jsonl
+dashboard_state.*.json

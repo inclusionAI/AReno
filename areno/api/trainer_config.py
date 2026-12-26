@@ -89,6 +89,14 @@ class TrainerConfig:
     optimizer_state_offload_batch_size: int = 1
     eager_decode: bool = False
     attn_backend: str = "native"
+    # Opt-in compression of floating activations saved for backward on the
+    # CUDA backend's single-GPU, dense, full-parameter training path.
+    activation_compression: Literal["none", "adaptive"] = field(default="none", kw_only=True)
+    activation_compression_error_budget: float = field(default=0.01, kw_only=True)
+    # Candidate reciprocal outlier fractions for the (bits, divisor) search:
+    # 0 disables exact outlier-channel preservation, 64 keeps 1/64 exact
+    # (legacy default), 32 keeps 1/32, and 1 is rejected.
+    activation_compression_outlier_divisors: tuple[int, ...] = field(default=(64,), kw_only=True)
     # Opt-in auxiliary MTP loss for checkpoints that ship MTP layers; None keeps
     # the layers unbuilt unless speculative decoding needs them.
     mtp_loss_scale: float | None = None
@@ -148,6 +156,24 @@ class TrainerConfig:
             raise ValueError("adam_4bit is only supported by the CUDA and NPU backends")
         if self.attn_backend not in {"flash", "native"}:
             raise ValueError("attn_backend must be one of: flash, native")
+        if self.activation_compression not in {"none", "adaptive"}:
+            raise ValueError("activation_compression must be one of: none, adaptive")
+        if not 0.0 < self.activation_compression_error_budget <= 1.0:
+            raise ValueError("activation_compression_error_budget must be in (0, 1]")
+        if not self.activation_compression_outlier_divisors or any(
+            isinstance(divisor, bool) or not isinstance(divisor, int) or divisor < 0 or divisor == 1
+            for divisor in self.activation_compression_outlier_divisors
+        ):
+            raise ValueError(
+                "activation_compression_outlier_divisors must be a non-empty tuple of integers that are 0 or >= 2"
+            )
+        if self.activation_compression != "none":
+            if self.backend != "cuda":
+                raise ValueError("activation compression requires backend=cuda")
+            if self.lora is not None:
+                raise ValueError("activation compression currently supports full-parameter training only")
+            if self.tp_size != 1:
+                raise ValueError("activation compression currently supports a single GPU (tp_size=1)")
         if self.model_hub not in {"hf", "modelscope"}:
             raise ValueError("model_hub must be one of: hf, modelscope")
         if isinstance(self.optimizer_state_offload, bool):
@@ -287,6 +313,9 @@ class TrainerConfig:
                 "eager_decode": self.eager_decode,
                 "attn_backend": self.attn_backend,
                 "mtp_loss_scale": self.mtp_loss_scale,
+                "activation_compression": self.activation_compression,
+                "activation_compression_error_budget": self.activation_compression_error_budget,
+                "activation_compression_outlier_divisors": self.activation_compression_outlier_divisors,
             },
             lora=self.lora,
             reference_mode=self.reference_mode,
@@ -369,6 +398,9 @@ class RolloutTrainerConfig(TrainerConfig):
                 "mtp_loss_scale": self.mtp_loss_scale,
                 "speculative_draft_tokens": self.speculative_draft_tokens,
                 "rollout_routing_replay": self.rollout_routing_replay,
+                "activation_compression": self.activation_compression,
+                "activation_compression_error_budget": self.activation_compression_error_budget,
+                "activation_compression_outlier_divisors": self.activation_compression_outlier_divisors,
             },
             lora=self.lora,
             reference_mode=self.reference_mode,

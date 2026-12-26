@@ -93,6 +93,17 @@ class RuntimeConfig:
     # checkpoint's MTP layer and verify them in one target forward. 0 = off.
     # Requires the flash attention backend and a model with MTP layers.
     speculative_draft_tokens: int = 0
+    # Opt-in compression of the floating activations autograd saves for
+    # backward. "adaptive" calibrates per-slot bit widths on the first training
+    # step under a gradient error budget; "none" leaves saves untouched.
+    activation_compression: Literal["none", "adaptive"] = field(default="none", kw_only=True)
+    activation_compression_error_budget: float = field(default=0.01, kw_only=True)
+    activation_compression_candidate_bits: tuple[int, ...] = field(default=(8, 4, 2), kw_only=True)
+    # Candidate reciprocal outlier fractions for the (bits, divisor) search.
+    # 0 disables exact outlier-channel preservation; 64 keeps 1/64 of channels
+    # exact (legacy default), 32 keeps 1/32. 1 is rejected.
+    activation_compression_outlier_divisors: tuple[int, ...] = field(default=(64,), kw_only=True)
+    activation_compression_check_interval: int = field(default=50, kw_only=True)
     decode_graph_buckets: list[int] = field(
         default_factory=lambda: [1, 2, 4, 8, 12, 16, 24, 32, 40, 48, 56, 64, 96, 128, 192, 256]
     )
@@ -124,6 +135,25 @@ class RuntimeConfig:
             raise ValueError("runtime.optimizer_state_offload_batch_size must be positive")
         if self.speculative_draft_tokens < 0:
             raise ValueError("runtime.speculative_draft_tokens must be non-negative")
+        if self.activation_compression not in {"none", "adaptive"}:
+            raise ValueError("runtime.activation_compression must be one of: none, adaptive")
+        if not 0.0 < self.activation_compression_error_budget <= 1.0:
+            raise ValueError("runtime.activation_compression_error_budget must be in (0, 1]")
+        if not self.activation_compression_candidate_bits or any(
+            bits not in {8, 4, 2} for bits in self.activation_compression_candidate_bits
+        ):
+            raise ValueError("runtime.activation_compression_candidate_bits must be a non-empty subset of (8, 4, 2)")
+        if not self.activation_compression_outlier_divisors or any(
+            isinstance(divisor, bool) or not isinstance(divisor, int) or divisor < 0 or divisor == 1
+            for divisor in self.activation_compression_outlier_divisors
+        ):
+            raise ValueError(
+                "runtime.activation_compression_outlier_divisors must be a non-empty tuple of integers that are 0 or >= 2"
+            )
+        if self.activation_compression_check_interval < 0:
+            raise ValueError("runtime.activation_compression_check_interval must be non-negative")
+        if self.activation_compression != "none" and self.device_type != "cuda":
+            raise ValueError("activation compression requires CUDA")
 
     def resolve_attn_backend(self, *, model: ModelConfig, devices: list[int]) -> None:
         """Switch flash-attn unsupported hardware or model shapes to native attention."""
@@ -398,6 +428,13 @@ class EngineConfig:
             raise ValueError("dp_size must equal len(devices) // tp_size")
         if self.dp_size < 1:
             raise ValueError("dp_size must be >= 1")
+        if self.runtime.activation_compression != "none":
+            if self.tp_size != 1 or self.dp_size != 1:
+                raise ValueError("activation compression currently supports a single GPU (tp_size=1, dp_size=1)")
+            if self.lora is not None:
+                raise ValueError("activation compression currently supports full-parameter training only")
+            if self.model.num_experts is not None:
+                raise ValueError("activation compression currently supports dense models only")
         if self.policy_sync_bucket_mb < 1:
             raise ValueError("policy_sync_bucket_mb must be >= 1")
         if self.runtime.kv_block_size < 1:

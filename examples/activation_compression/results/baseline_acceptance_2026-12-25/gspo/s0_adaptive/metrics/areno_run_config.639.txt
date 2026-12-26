@@ -1,0 +1,80 @@
+AReno training config
+
+Algorithm
+---------
+  name              gspo
+  default_loss      gspo_loss_fn
+  requires_rollout  yes
+
+Inputs
+------
+  ckpt            /home/xiekai/models/qwen3_0.6b
+  dataset_path    /mnt/d/project/AReno/examples/activation_compression/acceptance/rl_smoke.jsonl
+  model_hub       modelscope
+  dataset_loader  none
+  reward_fn       /mnt/d/project/AReno/examples/activation_compression/acceptance/reward_smoke.py
+  reward_ckpt     none
+  agent_fn        none
+
+Runtime
+-------
+  world_size    1
+  tp_size       1
+  dp_size       1
+  devices       0
+  attn_backend  native
+  thinking      tokenizer default
+
+Rollout
+-------
+  batch_size           2
+  max_prompt_tokens    64
+  max_new_tokens       16
+  max_context_len      model limit
+  topology             shared with train engine
+  policy_sync          shared weights
+  n_samples            2
+  max_running_prompts  4
+  sampling             greedy=no, temperature=1.0, top_k=-1, top_p=1.0
+
+Training
+--------
+  max_steps                           14
+  sequence_parallel                   model config (resolved at load)
+  activation_checkpointing            yes
+  recompute_modules                   all (legacy)
+  recompute_layers                    all
+  sft_output_recompute                existing schedule
+  mini_bs                             1
+  score_micro_bs                      8
+  seed                                0
+  mlx_compile_train_step              yes
+  gradient_accumulation_steps         auto
+  qlora                               no
+  lora_rank                           disabled
+  lora_alpha                          n/a
+  lora_dropout                        n/a
+  lora_fa                             n/a
+  lora_target_modules                 n/a
+  lora_adapter_path                   n/a
+  optimizer                           lr=1e-06, min_lr=1e-07, decay=cosine/1000, betas=(0.9, 0.999),
+                                      weight_decay=0.01, adam_8bit=no, adam_4bit=yes,
+                                      bias_correction=yes
+  optimizer_state_offload             none
+  optimizer_state_offload_dir         none
+  optimizer_state_offload_batch_size  1
+  grad_clip_norm                      1.0
+  clip_gradients                      yes
+  validation_dataset                  none
+  eval_interval                       disabled
+  eval_batches                        all
+  eval_before_step                    no
+  shuffle                             no
+
+Outputs
+-------
+  save_path        /home/xiekai/areno_runs/acceptance/gspo/s0_adaptive/ckpt
+  save_interval    14
+  export_gguf      none
+  gguf_file_type   disabled
+  metrics_log_dir  /home/xiekai/areno_runs/acceptance/gspo/s0_adaptive/metrics
