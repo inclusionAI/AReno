@@ -1,6 +1,6 @@
 ---
 name: areno-serve-train
-description: In areno-rsi, train yourself through POST /train on the model already generating your replies. No checkpoint path is needed. Use for local self-training, scored GRPO or GSPO rollouts, supervised corrections, 在线训练, 阻塞式训练 or 训练自己 in Pi, Codex or Claude Code.
+description: In areno-rsi, train yourself through POST /train on the model already generating your replies. No checkpoint path is needed. Use for local self-training, agentic tool calls, multi-turn GRPO or GSPO rollouts, supervised corrections, 在线训练, 阻塞式训练 or 训练自己 in Pi, Codex or Claude Code.
 ---
 
 # Train the serving policy
@@ -21,13 +21,19 @@ Resolve `SKILL_DIR` to this file's parent. Outside `areno-rsi`, confirm the targ
 
 Check that the task, accepted feedback source and update budget are clear. Default to one update when asked for a single training round. For explanation or payload preparation only, do not submit a block.
 
-## Evaluate your own live model
+## Submit an update directly
 
-In `areno-rsi`, first run `areno-rsi-dataset-prepare`, then `areno-serve-eval` for the baseline. Work in the directory containing `train.jsonl` and `eval.jsonl`. Only draw training prompts from `train.jsonl`. Never train on held-out cases or their variants.
+Use this skill independently with the block you have. You can send JSON on stdin or with `--file block.json`. The helper never checks dataset membership, requires a baseline or calls evaluation. Execute the requested training in this session and inspect the receipt. Omit the Bash timeout and wait for the response.
 
-Use `scripts/train.py train` for each update. It checks for a baseline and runs the evaluation helper after each successful block. Omit the Bash tool's `timeout` so evaluation can finish. If using a custom judge, pass the same `--judge judge.py` to both helpers. Read the training receipt on stdout and evaluation results on stderr. If evaluation fails after an update, pause and retry evaluation alone.
+Follow the requested algorithm or choose one based on available feedback. For verified SFT pairs, you can also build a block from a JSONL file.
 
-When results fall short, inspect `by_category` and decide whether to use `areno-rsi-dataset-prepare` to extend the training split with fresh verified cases. Keep the evaluation set fixed. Respect the user's stopping rule and budget.
+```bash
+python3 "$SKILL_DIR/scripts/train.py" train --sft --file pairs.jsonl --limit 64
+```
+
+Each row supplies a `prompt` or chat `messages` with optional `tools`, plus a verified `response` or `expected` string. For a tool action, use the assistant text in the model’s native tool-call format. Put earlier calls and tool results in the context. The default file is `train.jsonl`. Select a zero-based starting row with `--sft OFFSET` and a row count with `--limit N`. Without a limit, the helper submits all selected rows as one block. Keep each block within the server's capacity.
+
+For quality comparisons, call `areno-serve-eval` separately before and after updates with the same held-out cases and judge. Keep held-out cases and their variants out of training. An evaluation failure does not reverse a training update. Retry evaluation separately. For a requested save, use `areno-serve-save`.
 
 ## Choose one block
 
@@ -60,6 +66,30 @@ python3 "$SKILL_DIR/scripts/train.py" train --file block.json
 ```
 
 Use `gspo` for sequence-level ratios. The server holds the last 16 groups and invalidates them when training begins. Never reuse pre-update groups. Uniform scores carry no group-relative signal. Each request accumulates all microbatches into one optimizer update. Saving is optional and requires a server-side `ARENO_TRAIN_DIR`. Without saving the live update is lost on restart.
+
+## Train on agent trajectories
+
+Use `rollout` with OpenAI `messages`, optional function `tools` and `tool_choice`. The server returns a `group_id` and ordered `choices`. Each choice contains the assistant `message`, sample `index` and current `turn`. Keep one environment per choice. The server stores the original tokens and log probabilities.
+
+```bash
+python3 "$SKILL_DIR/scripts/train.py" rollout --file start.json
+```
+
+For single-action tasks such as Bash Game, score each `message.tool_calls` directly. Check the function name and arguments against the game rules. Score missing or invalid actions according to the rubric. Submit one reward per choice using the regular GRPO or GSPO block above.
+
+For multiple turns, validate and execute the allowed tools in the task environment. Pass only the new observations to `rollout`. Use the returned group ID, choice index, turn and tool call IDs. Send one result per call in order. A text reply can instead receive a new `user` message.
+
+```json
+{"group_id":"<id>","index":0,"turn":1,"messages":[{"role":"tool","tool_call_id":"<id from choice 0>","content":"<observed result>"}]}
+```
+
+The server retains previous messages and tools. Use the new choice's `turn` for the next step. After all trajectories finish, submit each final reward once in original index order. Include the final `turn_counts` when any choice continued. For example, if the first choice took two turns and the second took one, the block has this shape.
+
+```json
+{"algo":"gspo","groups":[{"group_id":"<id>","turn_counts":[2,1],"rewards":[1,0]}]}
+```
+
+Each model call keeps its own prompt. Earlier replies and tool results are masked as context. All turns in a trajectory share its advantage and stay together in a microbatch. A stale step or a changed trajectory length returns HTTP 409.
 
 ## Check the result
 

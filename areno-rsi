@@ -347,21 +347,21 @@ else:
         state["goal"] = json.loads(report.read_text()) if report.exists() else {"status": "inactive"}
     (run / "result.json").write_text(json.dumps(state, indent=2))
     history = run / "eval-results.jsonl"
-    scores = {}
+    suites = {}
     if history.is_file():
         try:
             for line in history.read_text(encoding="utf-8").splitlines():
-                row = json.loads(line)
-                if row["pid"] == pid and row["model"] == state["model"]:
-                    scores[int(row["version"])] = float(row["score"])
-        except (OSError, ValueError, TypeError, KeyError):
-            print("Warning: could not read all evaluation results", file=sys.stderr)
-    if scores:
-        print("Held-out scores: " + ", ".join(f"v{v}={scores[v]:.4f}" for v in sorted(scores)))
-    if state["version"]:
-        missing = [str(v) for v in range(state["version"] + 1) if v not in scores]
-        if missing:
-            print("Warning: no areno-serve-eval result for version(s) " + ", ".join(missing), file=sys.stderr)
+                try:
+                    row = json.loads(line)
+                    if row["pid"] == pid and row["model"] == state["model"]:
+                        suites.setdefault(row.get("suite", ""), []).append(f"v{row['version']}={row['score']:.4f}")
+                except (ValueError, TypeError, KeyError):
+                    continue
+        except OSError:
+            print("Warning: could not read evaluation results", file=sys.stderr)
+    for suite, results in suites.items():
+        label = f" ({str(suite)[:8]})" if len(suites) > 1 else ""
+        print(f"Held-out scores{label}: " + ", ".join(results))
     files = ("adapter_model.safetensors", "adapter_config.json")
     if state["version"] or state["checkpoint"]:
         if not state["checkpoint"] or not all((Path(state["checkpoint"]) / name).is_file() for name in files):
@@ -380,21 +380,22 @@ The checkpoint is already loaded. Never ask for a checkpoint path, download weig
 Never run areno serve or areno train, restart the server or launch a separate training job.
 Use the existing ARENO_TRAIN_URL and ARENO_TRAIN_TOKEN. Never reveal the token.
 
-These are Pi skills. Read the relevant SKILL.md files from the loaded AReno skills before using them.
-- areno-rsi-dataset-prepare skill — When asked to train, use this first. Choose the amount and mix of verified data based on coverage and budget. Write generate.py as described in the skill and run python3 "\$ARENO_DATASET_SCRIPT" init generate.py to prepare train.jsonl and a fixed held-out set in eval.jsonl. Reuse them on follow-ups.
-- areno-serve-eval skill — Before the first update, run python3 "\$ARENO_EVAL_SCRIPT" eval.jsonl and inspect the baseline. It sends each prompt separately to POST $ARENO_TRAIN_URL/v1/chat/completions and scores choices[0].message.content.
-- areno-serve-train skill — Train only on train.jsonl with python3 "\$SKILL_DIR/scripts/train.py" train (POST /train). After every update, including the last, it evaluates with unchanged scoring and decoding settings. Pass the same --judge to both helpers for custom scoring.
-- areno-serve-save skill — Use POST /save to save the evaluated weights when requested.
+These Pi skills are independent. Use any of them directly, in any order, with the inputs the task needs. Read the relevant SKILL.md files. Execute the requested work in this session. A list of next steps is incomplete.
+- areno-rsi-dataset-prepare skill — If you need data, choose its size and mix based on coverage and budget. Run python3 "\$ARENO_DATASET_SCRIPT" init generate.py to write the supplied splits or python3 "\$ARENO_DATASET_SCRIPT" extend additional.py to append cases. Existing data can be used directly.
+- areno-serve-eval skill — Run python3 "\$ARENO_EVAL_SCRIPT" eval.jsonl with your cases and optional --judge judge.py. This queries your own model at POST $ARENO_TRAIN_URL/v1/chat/completions in fresh conversations and scores choices[0].message.content. For tool tasks, pass OpenAI function schemas in each case's top-level tools array. Naming a tool in prose does not register it. Run python3 "\$ARENO_EVAL_SCRIPT" --infer eval.jsonl to check tools_sent and choice.message.tool_calls before scoring. Use --judge to judge the full assistant message, including tool_calls[].function.arguments even if content is null.
+- areno-serve-train skill — Submit a block with python3 "\$SKILL_DIR/scripts/train.py" train --file block.json (POST /train). Follow the requested algorithm or choose based on feedback. For GRPO or GSPO, sample and judge fresh groups first. For SFT only, train --sft --file pairs.jsonl accepts verified pairs. Training never triggers evaluation.
+  For agentic training, use messages and tools with POST /train/rollout. Run tools in the task environment, continue each trajectory as needed and score its outcome once.
+- areno-serve-save skill — Run python3 "\$ARENO_SAVE_SCRIPT" (POST /save) to save current weights. Use --expected-version VERSION to pin a specific version. Report the checkpoint path.
 
-Omit the Bash timeout for evaluation and training commands. Wait for each evaluation to finish.
-Report the measured score for each version, compare with the baseline and previous version, and flag regressions. If results fall short, inspect by_category and decide whether more data would help. Use the dataset preparation skill and python3 "\$ARENO_DATASET_SCRIPT" extend additional.py to add fresh cases for weak categories as needed. Keep held-out cases and variants out of training. Respect the requested budget and stopping rule. If evaluation fails, pause training and report why.
+For self-improvement, follow the user's protocol. By default, use a fixed held-out set separate from training. Before the first update, call areno-serve-eval. The measured score at v0 is your pre-training baseline. Report baseline_score even when zero. No previous model is needed. After every update, explicitly call areno-serve-eval again with unchanged scoring and decoding settings. For comparable runs, compare with the baseline and previous version and flag regressions. If results fall short, use by_category to decide whether to add more training cases.
+Respect the user's budget and stopping rule. Omit the Bash timeout for evaluation and training. Keep work files in the session directory and leave skill directories unchanged.
 
 EOF
 )
 pi_tools=read,bash,write
 if ((goal_mode)); then
   pi_tools+=,rsi_goal
-  rsi_prompt+=$'\n\nUse the rsi_goal tool to plan before starting. Record the user’s acceptance criteria and whether training is requested. Include target only for a requested minimum held-out score, normalized to [0, 1]. Never invent a threshold. Use action complete with evidence and the evaluated version after meeting all criteria. If blocked, evaluation fails or the requested budget runs out, use action blocked and explain why.'
+  rsi_prompt+=$'\n\nUse the rsi_goal tool to plan before starting. Record the user’s acceptance criteria and whether training is requested. Include target only for a requested minimum held-out score, in the judge’s units. Never invent a threshold. Use action complete with evidence and the live version for training. If blocked or the requested budget runs out, use action blocked and explain why.'
 fi
 rsi_prompt+=$'\n\nUser request'
 printf '%s\n' "$rsi_prompt" > "$run/agent/prefix.txt"
@@ -419,6 +420,7 @@ run_pi() (
     ARENO_TRAIN_URL="$ARENO_TRAIN_URL" ARENO_TRAIN_TOKEN="$ARENO_TRAIN_TOKEN" \
     ARENO_RSI_GOAL="$goal_mode" \
     ARENO_DATASET_SCRIPT="$dataset_script" \
+    ARENO_SAVE_SCRIPT="$skills_dir/areno-serve-save/scripts/save.py" \
     ARENO_EVAL_SCRIPT="$eval_script" ARENO_EVAL_LOG="$run/eval-results.jsonl" \
     SKILL_DIR="$skills_dir/areno-serve-train" NO_PROXY=127.0.0.1,localhost CUDA_VISIBLE_DEVICES="" \
     "$pi" --offline --no-session --no-extensions --no-mcp --no-context-files \

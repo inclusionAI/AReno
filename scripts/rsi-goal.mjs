@@ -1,5 +1,5 @@
 // Loaded explicitly by areno-rsi, including when Pi's extension discovery is off.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 async function liveStatus() {
@@ -11,26 +11,25 @@ async function liveStatus() {
   return response.json();
 }
 
-function readScores(path, live) {
-  const scores = new Map();
-  if (existsSync(path)) {
-    let suite;
-    for (const line of readFileSync(path, "utf8").split("\n")) {
-      if (!line.trim()) continue;
+// Only an explicit score target needs a measurement. Other runs and suites
+// may share the log, and there need not be a score for any earlier version.
+function latestScore(log, offset, live) {
+  let lines;
+  try {
+    lines = readFileSync(log).subarray(offset).toString("utf8").split("\n");
+  } catch {
+    return;
+  }
+  for (const line of lines.reverse()) {
+    if (!line.trim()) continue;
+    try {
       const row = JSON.parse(line);
-      suite ??= row.suite;
-      if (row.pid !== live.pid || row.model !== live.model || !suite || row.suite !== suite ||
-          !Number.isInteger(row.version) || row.version < 0 || row.version > live.version ||
-          !Number.isFinite(row.score) || row.score < 0 || row.score > 1 || !(row.count > 0)) {
-        throw Error("Invalid evaluation or different server, model or held-out suite");
-      }
-      scores.set(row.version, row.score);
+      if (row?.pid === live.pid && row.model === live.model && row.version === live.version &&
+          row.count > 0 && Number.isFinite(row.score)) return row.score;
+    } catch {
+      // Ignore incomplete log entries.
     }
   }
-  for (let v = 0; v < live.version; v++) {
-    if (!scores.has(v)) throw Error("Missing evaluation for earlier version v" + v);
-  }
-  return scores;
 }
 
 export default function (pi) {
@@ -40,11 +39,12 @@ export default function (pi) {
   let first = true;
   let goal;
   let lastCheck;
+  let logOffset;
 
   function report(ctx, status, reason) {
     if (status === "paused") delete goal.claim;
     Object.assign(goal, { status, reason });
-    writeFileSync(join(dirname(log), "goal.json"), JSON.stringify(goal, null, 2) + "\n");
+    writeFileSync(join(dirname(agent), "goal.json"), JSON.stringify(goal, null, 2) + "\n");
     const line = "RSI goal " + status + " · " + reason;
     if (ctx.hasUI) ctx.ui.setStatus("rsi-goal", line);
     else console.error(line);
@@ -62,15 +62,20 @@ export default function (pi) {
     if (enabled) {
       goal = { request };
       lastCheck = undefined;
+      // A new goal must not inherit a score from a different task at the same version.
+      try {
+        logOffset = statSync(log).size;
+      } catch {
+        logOffset = 0;
+      }
       // An agent may run tools before it gets around to declaring its plan.
-      // Pin the baseline at user input, including for a new /goal mid-session.
+      // Record the starting version, including for a new /goal mid-session.
       try {
         const { pid, version } = await liveStatus();
         goal.pid = pid;
         goal.startVersion = version;
       } catch {
-        report(ctx, "paused", "Cannot reach the live server. Start a new goal when available.");
-        return { action: "handled" };
+        // A local task such as dataset preparation needs no model evidence.
       }
       report(ctx, "active", "Waiting for acceptance criteria");
     }
@@ -79,6 +84,11 @@ export default function (pi) {
     }
   });
   if (!enabled) return;
+
+  // Successful work can advance a task without changing the model version.
+  pi.on("tool_execution_end", ({ toolName, isError }) => {
+    if (!isError && (toolName === "bash" || toolName === "write")) lastCheck = undefined;
+  });
 
   // Pi interprets the user's request once. The extension never parses prose
   // or lets a later completion claim change the agreed criteria.
@@ -92,13 +102,14 @@ export default function (pi) {
         action: { type: "string", enum: ["plan", "complete", "blocked"] },
         reason: { type: "string", minLength: 1, description: "Acceptance criteria, completion evidence or blocker" },
         training: { type: "boolean", description: "Required for plan. Does the request ask to train?" },
-        target: { type: "number", minimum: 0, maximum: 1, description: "Optional minimum held-out score for plan" },
-        version: { type: "integer", minimum: 0, description: "Evaluated version for training completion" },
+        target: { type: "number", description: "Optional requested minimum score in the judge’s units" },
+        version: { type: "integer", minimum: 0, description: "Live version for training completion" },
       },
       required: ["action", "reason"],
     },
     async execute(_id, args, _signal, _update, ctx) {
       if (goal?.status !== "active") throw Error("No active goal");
+      let text = args.reason;
       if (args.action === "blocked") {
         report(ctx, "paused", args.reason);
       } else if (args.action === "plan") {
@@ -106,11 +117,16 @@ export default function (pi) {
         if (typeof args.training !== "boolean") throw Error("Specify whether training is requested");
         goal.plan = { criteria: args.reason, training: args.training, target: args.target };
         report(ctx, "active", args.reason);
+        text += "\nExecute the requested work now. Use the skills independently in the order the task needs.";
+        if (args.training && goal.startVersion !== undefined) {
+          text += " For a pre-training baseline, measure v" + goal.startVersion +
+            " with areno-serve-eval. No older model is needed.";
+        }
       } else {
         if (!goal.plan) throw Error("Call rsi_goal with action plan first");
         goal.claim = { evidence: args.reason, version: args.version };
+        text = "Evidence submitted for verification. Report your results.";
       }
-      const text = args.action === "complete" ? "Evidence submitted for verification. Report your results." : goal.reason;
       return { content: [{ type: "text", text }], details: {} };
     },
   });
@@ -126,12 +142,12 @@ export default function (pi) {
       } else if (!ctx.isIdle()) {
         ctx.ui.notify("Stop the current turn first", "warning");
       } else if (command === "resume") {
-        if (goal?.status !== "paused" || goal.startVersion === undefined) return;
+        if (goal?.status !== "paused") return;
         lastCheck = undefined;
         report(ctx, "active", "Resuming");
         pi.sendMessage({
           customType: "rsi-goal", display: true,
-          content: "Resume the goal. Check the live version and scores first.\n" + goal.request,
+          content: "Resume the goal from the available evidence.\n" + goal.request,
         }, { triggerTurn: true });
       } else {
         first = true;
@@ -147,46 +163,46 @@ export default function (pi) {
   pi.on("agent_before_settle", async (event, ctx) => {
     if (goal?.status !== "active") return;
     if (event.outcome !== "completed") return report(ctx, "paused", "Turn failed or interrupted");
-    let live, scores;
-    try {
-      live = await liveStatus();
-      if (goal.status !== "active") return;
-      if (live.pid !== goal.pid || live.version < goal.startVersion) throw Error("Server changed");
-      scores = readScores(log, live);
-    } catch {
-      return report(ctx, "paused", "Cannot verify server or evaluation history");
-    }
-    const { version, checkpoint } = live;
     const { plan, claim } = goal;
-    const baseline = scores.get(goal.startVersion);
-    const score = scores.get(version);
-    Object.assign(goal, { version, baseline, score });
     let next;
     if (!plan) {
       next = "Use rsi_goal with action plan to record the user's criteria first.";
-    } else if (!plan.training && version !== goal.startVersion) {
-      return report(ctx, "paused", "Weights changed during a non-training task");
-    } else if ((plan.training || plan.target !== undefined) && score === undefined) {
-      next = "Use areno-serve-eval on the current version. Prepare the dataset if needed. Do not train before evaluation succeeds.";
-    } else if (plan.target !== undefined && score < plan.target) {
-      next = "The measured score is below " + plan.target + ". Review weak categories and continue within the plan.";
-    } else if (plan.training && version === goal.startVersion && plan.target === undefined) {
-      next = "Only the baseline is available. Use areno-serve-train and evaluate the update.";
-    } else if (plan.training && !checkpoint) {
-      next = "Use areno-serve-save with --expected-version " + version + " and report the checkpoint.";
-    } else if (!claim || (plan.training && claim.version !== version)) {
-      next = "Verify all criteria, then call rsi_goal with action complete, evidence and the evaluated version.";
-    } else {
-      return report(ctx, "reached", claim.evidence);
+    } else if (plan.training || plan.target !== undefined) {
+      let live;
+      try {
+        live = await liveStatus();
+      } catch {
+        return report(ctx, "paused", "Cannot verify the live model");
+      }
+      if (goal.status !== "active") return;
+      if (plan.training && goal.startVersion === undefined) return report(ctx, "paused", "Cannot verify the starting version");
+      if (goal.pid !== undefined && (live.pid !== goal.pid || live.version < goal.startVersion)) {
+        return report(ctx, "paused", "Server changed");
+      }
+      goal.version = live.version;
+      if (plan.target !== undefined) goal.score = latestScore(log, logOffset, live);
+      if (plan.training && live.version === goal.startVersion) {
+        next = "No update yet. Use areno-serve-train to execute the requested training in this session.";
+      } else if (plan.target !== undefined && goal.score === undefined) {
+        next = "Run areno-serve-eval on the live version to check the requested score.";
+      } else if (plan.target !== undefined && goal.score < plan.target) {
+        next = "The measured score is below " + plan.target + ". " +
+          (plan.training ? "Review the results and adapt within budget." : "Report the result without changing weights.");
+      } else if (plan.training && claim?.version !== live.version) {
+        next = "Check the requested results and call rsi_goal with action complete, evidence and live version " + live.version + ".";
+      }
     }
+    if (!next && claim) return report(ctx, "reached", claim.evidence);
+    next ??= "Verify the user's criteria, then call rsi_goal with action complete and evidence.";
     delete goal.claim;
-    const reason = "v" + version + " score " + (score ?? "missing") + " · " + next;
-    const check = JSON.stringify([Boolean(plan), version, score, Boolean(checkpoint)]);
+    const reason = goal.version === undefined ? next : "v" + goal.version + " · " + next;
+    const check = JSON.stringify([reason, goal.score]);
     if (lastCheck === check) return report(ctx, "paused", "No progress. " + reason);
     lastCheck = check;
     report(ctx, "active", reason);
     const content = [
       "Continue the original goal.\n" + goal.request, plan?.criteria, reason,
+      "Make the next tool call in this session. A list of next steps cannot complete the goal.",
       "Respect the user's constraints. If blocked or out of budget, use rsi_goal with action blocked.",
     ].join("\n");
     return {

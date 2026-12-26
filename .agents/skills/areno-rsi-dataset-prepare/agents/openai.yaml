@@ -1,4 +1,4 @@
 interface:
   display_name: "AReno RSI Dataset Preparation"
-  short_description: "Prepare separate training and held-out data for AReno RSI"
-  default_prompt: "Use $areno-rsi-dataset-prepare to prepare verified training data and a fixed held-out set for my AReno session."
+  short_description: "Prepare training or evaluation data for AReno RSI"
+  default_prompt: "Use $areno-rsi-dataset-prepare to prepare the requested training or evaluation cases for my AReno session."
