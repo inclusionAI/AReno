@@ -14,17 +14,22 @@ class _CutLogprobs(torch.autograd.Function):
         n, d = hidden.shape
         v = weight.shape[0]
         lse = torch.empty(n, device=hidden.device, dtype=torch.float32)
+        # In FP32 keep the small log denominator separate from the row maximum.
+        # Adding them can round away the residual needed by the target gradient.
+        row_max = torch.empty_like(lse) if hidden.dtype == torch.float32 else None
         target = torch.zeros_like(lse)
         # Bound the partial reduction workspace independently of sequence length.
         for begin in range(0, n, 1024):
             end = min(begin + 1024, n)
             size = end - begin
             partial = torch.empty(((v + 127) // 128, size), device=hidden.device, dtype=torch.float32)
+            tile_max = torch.empty_like(partial) if row_max is not None else None
             forward_kernel[((size + 31) // 32, (v + 127) // 128)](
                 hidden[begin:end],
                 weight,
                 labels[begin:end],
                 partial,
+                tile_max,
                 target[begin:end],
                 size,
                 v,
@@ -36,15 +41,32 @@ class _CutLogprobs(torch.autograd.Function):
                 softcap,
                 num_stages=1,
             )
-            lse[begin:end] = torch.logsumexp(partial, dim=0)
-        if world_size > 1:
+            if row_max is None:
+                lse[begin:end] = torch.logsumexp(partial, dim=0)
+            else:
+                maximum = tile_max.amax(dim=0)
+                row_max[begin:end] = maximum
+                lse[begin:end] = partial.mul_(tile_max.sub_(maximum).exp_()).sum(dim=0)
+        if row_max is not None:
+            # Until log_(), lse contains sums relative to each rank's maximum.
+            if world_size > 1:
+                maximum = row_max.clone()
+                dist.all_reduce(maximum, op=dist.ReduceOp.MAX, group=group)
+                lse.mul_((row_max - maximum).exp())
+                dist.all_reduce(lse, op=dist.ReduceOp.SUM, group=group)
+                row_max = maximum
+            lse.log_()
+        elif world_size > 1:
             maximum = lse.clone()
             dist.all_reduce(maximum, op=dist.ReduceOp.MAX, group=group)
             sums = (lse - maximum).exp()
             dist.all_reduce(sums, op=dist.ReduceOp.SUM, group=group)
             lse = maximum + sums.log()
+        if world_size > 1:
             dist.all_reduce(target, op=dist.ReduceOp.SUM, group=group)
-        ctx.save_for_backward(hidden, weight, labels, lse)
+        if row_max is not None:
+            target.sub_(row_max)
+        ctx.save_for_backward(hidden, weight, labels, lse, row_max)
         ctx.softcap, ctx.vocab_start = softcap, vocab_start
         return target - lse
 
@@ -52,7 +74,7 @@ class _CutLogprobs(torch.autograd.Function):
     def backward(ctx, grad_output):
         from areno.accel.kernels.cce import backward_kernel
 
-        hidden, weight, labels, lse = ctx.saved_tensors
+        hidden, weight, labels, lse, row_max = ctx.saved_tensors
         n, d = hidden.shape
         v = weight.shape[0]
         need_x, need_w = ctx.needs_input_grad[:2]
@@ -65,6 +87,7 @@ class _CutLogprobs(torch.autograd.Function):
                 weight,
                 labels,
                 lse,
+                row_max,
                 grad_output.contiguous(),
                 dx,
                 dw,

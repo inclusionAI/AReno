@@ -45,6 +45,7 @@ def forward_kernel(
     W,
     Labels,
     Partial,
+    TileMax,
     Target,
     N: tl.constexpr,
     V: tl.constexpr,
@@ -60,8 +61,13 @@ def forward_kernel(
     logits, _ = _scores(X, W, rows, cols, N, V, D, BM, BV, BK, CAP)
     logits = tl.where(cols[None, :] < V, logits, -float("inf"))
     maximum = tl.max(logits, axis=1)
-    lse = maximum + tl.log(tl.sum(tl.exp(logits - maximum[:, None]), axis=1))
-    tl.store(Partial + tl.program_id(1) * N + rows, lse, rows < N)
+    offsets = tl.program_id(1) * N + rows
+    if TileMax is not None:
+        tl.store(TileMax + offsets, maximum, rows < N)
+        partial = tl.sum(libdevice.exp(logits - maximum[:, None]), axis=1)
+    else:
+        partial = maximum + tl.log(tl.sum(tl.exp(logits - maximum[:, None]), axis=1))
+    tl.store(Partial + offsets, partial, rows < N)
     labels = tl.load(Labels + rows, rows < N, other=-1) - START
     target = tl.sum(tl.where(cols[None, :] == labels[:, None], logits, 0.0), axis=1)
     owns = (labels >= tl.program_id(1) * BV) & (labels < tl.minimum((tl.program_id(1) + 1) * BV, V))
@@ -74,6 +80,7 @@ def backward_kernel(
     W,
     Labels,
     LSE,
+    RowMax,
     Grad,
     DX,
     DW,
@@ -94,7 +101,12 @@ def backward_kernel(
     lse = tl.load(LSE + rows, rows < N, other=0)
     grad = tl.load(Grad + rows, rows < N, other=0)
     labels = tl.load(Labels + rows, rows < N, other=-1) - START
-    probs = tl.exp(logits - lse[:, None])
+    if RowMax is not None:
+        maximum = tl.load(RowMax + rows, rows < N, other=0)
+        # Approximate exp can lose a significant part of 1 - p near p = 1.
+        probs = libdevice.exp((logits - maximum[:, None]) - lse[:, None])
+    else:
+        probs = tl.exp(logits - lse[:, None])
     target = (cols[None, :] == labels[:, None]).to(tl.float32)
     # Form the residual in FP32 before rounding the gradient for the matmuls.
     dl = ((target - probs) * grad[:, None]).to(X.dtype.element_ty)

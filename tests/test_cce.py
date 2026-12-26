@@ -42,6 +42,25 @@ def test_cce_outputs_and_all_gradients(dtype, cap, train_weight):
         torch.testing.assert_close(grad, ref, atol=atol, rtol=rtol)
 
 
+@pytest.mark.parametrize("shift", [0.0, 32.0, -32.0])
+@pytest.mark.parametrize("target", [0, 128])
+def test_cce_fp32_small_target_residual(shift, target):
+    # The two largest logits straddle a vocabulary tile boundary. Absolute
+    # tolerances alone can hide a percent-level error in this small gradient.
+    x = torch.ones(1, 1, device="cuda", requires_grad=True)
+    w = torch.full((129, 1), shift - 32, device="cuda")
+    w[127 if target == 128 else 128], w[target] = shift - 12, shift
+    w.requires_grad_()
+    labels = torch.tensor([target], device="cuda")
+    expected = reference(x, w, labels, 0)
+    actual = cut_logprobs(x, w, labels)
+    torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-7)
+    dx, dw = torch.autograd.grad(actual.sum(), (x, w))
+    ref_dx, ref_dw = torch.autograd.grad(expected.sum(), (x, w))
+    assert (dw - ref_dw).norm() <= 1e-4 * ref_dw.norm()
+    assert (dx - ref_dx).norm() <= 1e-4 * ref_dx.norm()
+
+
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
 @pytest.mark.parametrize("target_logit", [7.0, 20.0])
 def test_cce_high_confidence_target_gradient(dtype, target_logit):
