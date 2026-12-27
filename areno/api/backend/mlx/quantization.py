@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -76,6 +77,9 @@ def quantize_online(model: Any, config: dict[str, Any], *, bits: int, group_size
         quantized += 1
     if not quantized:
         raise ValueError("checkpoint contains no quantizable modules for the requested group size")
+    logging.getLogger(__name__).info(
+        "MLX online quantization: bits=%d group_size=%d modules=%d", bits, group_size, quantized
+    )
     quantization = {"bits": bits, "group_size": group_size, "mode": "affine", **overrides}
     return {
         **config,

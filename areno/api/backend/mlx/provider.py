@@ -229,7 +229,18 @@ class MlxLmProvider(MlxModelProvider):
             if adapter_path is not None:
                 model = load_adapters(model, adapter_path)
         else:
-            model, tokenizer, loaded_config = load(model_path, adapter_path=adapter_path, return_config=True)
+            kwargs = {}
+            # Ling serializes e.g. -5 as an integer. Transformers' native
+            # Bailing config requires a float even when loading just the tokenizer.
+            if config.get("model_type") == "bailing_hybrid" and type(config.get("kda_lower_bound")) is int:
+                from transformers import CONFIG_MAPPING, AutoConfig
+
+                if "bailing_hybrid" in CONFIG_MAPPING:
+                    tokenizer_model_config = AutoConfig.for_model(
+                        **{**config, "kda_lower_bound": float(config["kda_lower_bound"])}
+                    )
+                    kwargs["tokenizer_config"] = {"config": tokenizer_model_config}
+            model, tokenizer, loaded_config = load(model_path, adapter_path=adapter_path, return_config=True, **kwargs)
         return cls(model, tokenizer, None, loaded_config or config)
 
 

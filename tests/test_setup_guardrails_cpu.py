@@ -24,6 +24,14 @@ def _load_setup_module() -> dict:
 
 
 class SetupGuardrailsTest(unittest.TestCase):
+    def test_apple_silicon_installs_dashboard_memory_sampler(self):
+        from packaging.requirements import Requirement
+
+        target = {"platform_system": "Darwin", "platform_machine": "arm64"}
+        requirements = map(Requirement, _load_setup_module()["_runtime_dependencies"](False))
+        packages = {req.name for req in requirements if not req.marker or req.marker.evaluate(target)}
+        self.assertIn("psutil", packages)
+
     def test_macos_does_not_probe_npu(self):
         setup_mod = _load_setup_module()
         detect = setup_mod["_using_npu"]
