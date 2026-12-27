@@ -1,12 +1,40 @@
 """Capability-based online quantization: no model family or checkpoint rewriting."""
 
 import json
+import sys
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from areno.api.backend.mlx.quantization import METADATA_FILE, adapter_quantization, validate_quantization
+
+
+@pytest.mark.parametrize("lower_bound", [-5, -3, -5.0, None, False, "-5"])
+def test_ling_tokenizer_normalizes_only_integer_kda_bound_in_memory(monkeypatch, tmp_path, lower_bound):
+    import transformers
+
+    from areno.api.backend.mlx.provider import load_provider
+
+    config = {"model_type": "bailing_hybrid", "kda_lower_bound": lower_bound}
+    serialized = json.dumps(config)
+    (tmp_path / "config.json").write_text(serialized)
+    monkeypatch.setattr(transformers, "CONFIG_MAPPING", {"bailing_hybrid": object()})
+    monkeypatch.setattr(transformers.AutoConfig, "for_model", lambda **kwargs: SimpleNamespace(**kwargs))
+
+    def load(path, *, adapter_path, return_config, tokenizer_config=None):
+        assert path == str(tmp_path) and adapter_path == "adapter" and return_config
+        if type(lower_bound) is int:
+            bound = tokenizer_config["config"].kda_lower_bound
+            assert isinstance(bound, float) and bound == lower_bound
+        else:
+            assert tokenizer_config is None
+        return object(), object(), {}
+
+    monkeypatch.setitem(sys.modules, "mlx_lm", SimpleNamespace(load=load))
+    provider = load_provider(str(tmp_path), adapter_path="adapter")
+    assert json.dumps(provider.config) == serialized
+    assert (tmp_path / "config.json").read_text() == serialized
 
 
 def test_quantization_metadata_validates_and_missing_metadata_preserves_dense_mode(tmp_path):

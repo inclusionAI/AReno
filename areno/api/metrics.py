@@ -133,6 +133,9 @@ def create_tensorboard_writer(log_dir: str):
             from tensorboardX import SummaryWriter
         except ImportError as exc:
             raise ImportError("install TensorBoard: pip install tensorboard or pip install tensorboardX") from exc
+        # Unlike PyTorch, tensorboardX omits the PID. The dashboard uses
+        # the .<pid>. marker to isolate runs sharing a metrics directory.
+        return SummaryWriter(log_dir=log_dir, filename_suffix=f".{os.getpid()}.0")
     return SummaryWriter(log_dir=log_dir)
 
 

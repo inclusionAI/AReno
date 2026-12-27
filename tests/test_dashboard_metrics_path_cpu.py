@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -5,6 +6,7 @@ from unittest.mock import patch
 import pytest
 
 from areno.api import dashboard
+from areno.api.metrics import create_tensorboard_writer
 from areno.dashboard import server
 from areno.dashboard.server import (
     DashboardState,
@@ -14,6 +16,21 @@ from areno.dashboard.server import (
     sample_media_references,
     start_runtime_repair,
 )
+
+
+def test_tensorboardx_reward_visible_only_to_writing_job(tmp_path, monkeypatch):
+    pytest.importorskip("tensorboardX")
+    pytest.importorskip("tensorboard.backend.event_processing.event_accumulator")
+    monkeypatch.setitem(sys.modules, "torch.utils.tensorboard", None)
+    monkeypatch.setattr(server, "STATE_FILE", tmp_path / "state.json")
+    state = DashboardState()
+    job = Job(kind="train", name="gspo", command=[], config={}, metrics_dir=str(tmp_path))
+    job.pid = os.getpid()
+    with create_tensorboard_writer(str(tmp_path)) as writer:
+        writer.add_scalar("rollout/rewards_mean", 0.75, 0)
+    state._load_metric_files(job)
+    assert job.perf["rollout/rewards_mean"] == 0.75
+    assert server.tensorboard_event_sources(tmp_path, job.pid + 1) == []
 
 
 def test_relative_metrics_dir_uses_registered_job_cwd(tmp_path: Path):

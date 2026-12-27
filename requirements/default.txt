@@ -4,6 +4,7 @@ flash-linear-attention==0.5.2; platform_system == 'Linux'
 mlx>=0.32.0; platform_system == 'Darwin' and platform_machine == 'arm64'
 mlx-lm>=0.31.3; platform_system == 'Darwin' and platform_machine == 'arm64'
 mlx-vlm>=0.6.14; platform_system == 'Darwin' and platform_machine == 'arm64'
+psutil; platform_system == 'Darwin' and platform_machine == 'arm64'
 safetensors>=0.4
 transformers>=5.15,<6
 huggingface-hub>=0.25
