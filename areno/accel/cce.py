@@ -14,9 +14,9 @@ class _CutLogprobs(torch.autograd.Function):
         n, d = hidden.shape
         v = weight.shape[0]
         lse = torch.empty(n, device=hidden.device, dtype=torch.float32)
-        # In FP32 keep the small log denominator separate from the row maximum.
-        # Adding them can round away the residual needed by the target gradient.
-        row_max = torch.empty_like(lse) if hidden.dtype == torch.float32 else None
+        # BF16 also normalizes in FP32. Adding a large maximum to a small
+        # log denominator can erase the residual before the gradient cast.
+        row_max = torch.empty_like(lse) if hidden.dtype in (torch.float32, torch.bfloat16) else None
         target = torch.zeros_like(lse)
         # Bound the partial reduction workspace independently of sequence length.
         for begin in range(0, n, 1024):

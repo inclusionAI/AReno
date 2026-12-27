@@ -22,7 +22,7 @@ bitwise identical to a materialized head. Validate token log-probabilities,
 losses and gradients together; a policy loss scalar alone can hide differences
 because some objectives detach the current log-probability in their ratio.
 
-For FP32 heads, CCE keeps the row maximum separate from the log of the
+For FP32 and BF16 heads, CCE keeps the row maximum separate from the log of the
 shifted exponential sum. Each vocabulary tile reports its maximum and
 shifted sum. The reduction rescales these sums to the row maximum, including
 across tensor-parallel ranks. Backward uses the CUDA libdevice exponential
@@ -38,7 +38,7 @@ It retains hidden states, the head weight and per-token normalizers. The
 partial reduction workspace is bounded to 1024 tokens at a time. Backward
 uses FP32 gradient accumulation; a trainable head still requires its weight
 gradient, while a frozen LoRA base head does not.
-FP32 heads also retain one maximum per token and use one extra FP32
+FP32 and BF16 heads also retain one FP32 maximum per token and use one extra FP32
 maximum per 128 vocabulary entries per token in the active reduction block.
 
 On unified-memory systems such as DGX Spark, these savings reduce physical
@@ -62,10 +62,11 @@ allocation above the resident inputs, forward/backward time and numerical
 errors; it does not measure total system DRAM or end-to-end trainer speed.
 
 To isolate the small-residual regression, run the tests above with
-``-k fp32_small_target_residual``. The 129-class example places the
+``-k small_target_residual``. The 129-class example places the
 target and runner-up in different tiles and shifts all logits by 0, +32
-or -32. Compare against a materialized FP32 log-softmax on the same
-device. The test checks relative gradient error even when absolute
+or -32. The reference materializes the projection in the head dtype
+and applies FP32 log-softmax on the same device. The test checks
+relative gradient error even when absolute
 differences are smaller than the usual tolerance.
 
 The algorithm follows the tiled projection/reduction principle from

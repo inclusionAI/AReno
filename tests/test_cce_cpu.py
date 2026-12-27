@@ -1,5 +1,6 @@
-"""CPU contracts for CCE configuration and packed loss alignment."""
+"""CPU contracts for CCE configuration, normalization and packed loss alignment."""
 
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -11,6 +12,27 @@ from areno.api.trainer_config import PolicyTrainerConfig, TrainerConfig
 from areno.engine.config import RuntimeConfig
 from areno.engine.runtime.logprobs import packed_cut_logprobs
 from tests.helpers import single_tp_context
+
+
+def test_cce_bf16_centered_tile_reduction():
+    from areno.accel.cce import _CutLogprobs
+
+    # Supply the two tiles' local statistics without importing Triton on CPU.
+    def summarize(x, w, labels, partial, maxima, target, *args, **kwargs):
+        logits = F.linear(x, w).float()
+        target.copy_(logits[:, -1])
+        for i, tile in enumerate(logits.split(128, dim=1)):
+            maxima[i] = tile.amax(dim=1)
+            partial[i] = (tile - maxima[i, :, None]).exp().sum(dim=1)
+
+    x = torch.ones(1, 1, dtype=torch.bfloat16)
+    w = torch.zeros(129, 1, dtype=x.dtype)
+    w[-2, 0], w[-1, 0] = 20, 32
+    kernels = SimpleNamespace(forward_kernel={(1, 2): summarize})
+    with patch.dict(sys.modules, {"areno.accel.kernels.cce": kernels}):
+        got = _CutLogprobs.apply(x, w, torch.tensor([128]), 0.0, 0, None, 1)
+    ref = F.linear(x, w).float().log_softmax(-1)[:, -1]
+    torch.testing.assert_close(got, ref, atol=1e-7, rtol=1e-5)
 
 
 def test_cce_default_and_backend_propagation():
