@@ -56,6 +56,18 @@ class _CutLogprobs(torch.autograd.Function):
                 dist.all_reduce(lse, op=dist.ReduceOp.SUM, group=group)
                 row_max = maximum
             lse.log_()
+            if n and world_size == 1 and hidden.dtype == torch.float32 and v >= 16384 and v % 4 == 0:
+                from areno.accel.kernels.cce import finish_normalizer, replay_normalizer
+
+                sums = lse.new_empty((min(n, 1024), 32))
+                for start in range(0, n, 1024):
+                    stop = min(n, start + 1024)
+                    blocks = (stop - start + 31) // 32
+                    replay_normalizer[(blocks, 32)](
+                        hidden[start:stop], weight, row_max[start:stop], lse[start:stop], sums,
+                        stop - start, v, d, softcap, num_warps=1,
+                    )
+                    finish_normalizer[(blocks,)](lse[start:stop], sums, stop - start, num_warps=1)
         elif world_size > 1:
             maximum = lse.clone()
             dist.all_reduce(maximum, op=dist.ReduceOp.MAX, group=group)

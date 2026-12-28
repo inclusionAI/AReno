@@ -75,6 +75,42 @@ def forward_kernel(
 
 
 @triton.jit
+def replay_normalizer(X, W, Max, LSE, Sums, N: tl.constexpr, V: tl.constexpr, D: tl.constexpr, CAP: tl.constexpr):
+    # Match the wide, aligned CUDA log_softmax reduction (PyTorch 2.9).
+    # Each program handles one of 32 groups of 32 lanes. Only blocks
+    # containing a near-unit probability need another projection.
+    rows = tl.program_id(0) * 32 + tl.arange(0, 32)
+    group = tl.program_id(1)
+    log_sum = tl.load(LSE + rows, rows < N, other=float("inf"))
+    if tl.min(log_sum, 0) < 0.01:
+        maximum = tl.load(Max + rows, rows < N, other=0)
+        total = tl.full((32, 32), 0, tl.float32)
+        for start in range(0, V // 4096):
+            cols = start * 4096 + group * 128 + tl.arange(0, 128)
+            logits, _ = _scores(X, W, rows, cols, N, V, D, 32, 128, 64, CAP)
+            terms = libdevice.exp(logits - maximum[:, None])
+            even, odd = tl.split(tl.reshape(terms, (32, 32, 2, 2)))
+            a, c = tl.split(even)
+            b, d = tl.split(odd)
+            total = (((total + a) + b) + c) + d
+        # The final incomplete vector batch is traversed one scalar per lane.
+        for start in range(V // 4096 * 4096, V, 1024):
+            cols = start + group * 32 + tl.arange(0, 32)
+            logits, _ = _scores(X, W, rows, cols, N, V, D, 32, 32, 64, CAP)
+            total += tl.where(cols[None, :] < V, libdevice.exp(logits - maximum[:, None]), 0.0)
+        tl.store(Sums + rows * 32 + group, tl.sum(total, 1), rows < N)
+
+
+@triton.jit
+def finish_normalizer(LSE, Sums, N: tl.constexpr):
+    rows = tl.program_id(0) * 32 + tl.arange(0, 32)
+    log_sum = tl.load(LSE + rows, rows < N, other=float("inf"))
+    if tl.min(log_sum, 0) < 0.01:
+        parts = tl.load(Sums + rows[:, None] * 32 + tl.arange(0, 32)[None, :], rows[:, None] < N, other=0.0)
+        tl.store(LSE + rows, libdevice.log(tl.sum(parts, 1)), log_sum < 0.01)
+
+
+@triton.jit
 def backward_kernel(
     X,
     W,
