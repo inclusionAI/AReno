@@ -75,6 +75,17 @@ def forward_kernel(
 
 
 @triton.jit
+def _warp_sum(x):
+    # Reduce the high lane bit first, independently of the compiler's layout.
+    a, b = tl.split(tl.permute(tl.reshape(x, (32, 2, 16)), (0, 2, 1)))
+    c, d = tl.split(tl.permute(tl.reshape(a + b, (32, 2, 8)), (0, 2, 1)))
+    e, f = tl.split(tl.permute(tl.reshape(c + d, (32, 2, 4)), (0, 2, 1)))
+    g, h = tl.split(tl.permute(tl.reshape(e + f, (32, 2, 2)), (0, 2, 1)))
+    i, j = tl.split(g + h)
+    return i + j
+
+
+@triton.jit
 def replay_normalizer(X, W, Max, LSE, Sums, N: tl.constexpr, V: tl.constexpr, D: tl.constexpr, CAP: tl.constexpr):
     # Match the wide, aligned CUDA log_softmax reduction (PyTorch 2.9).
     # Each program handles one of 32 groups of 32 lanes. Only blocks
@@ -82,7 +93,7 @@ def replay_normalizer(X, W, Max, LSE, Sums, N: tl.constexpr, V: tl.constexpr, D:
     rows = tl.program_id(0) * 32 + tl.arange(0, 32)
     group = tl.program_id(1)
     log_sum = tl.load(LSE + rows, rows < N, other=float("inf"))
-    if tl.min(log_sum, 0) < 0.01:
+    if tl.min(log_sum, 0) < 0.125:
         maximum = tl.load(Max + rows, rows < N, other=0)
         total = tl.full((32, 32), 0, tl.float32)
         for start in range(0, V // 4096):
@@ -98,16 +109,16 @@ def replay_normalizer(X, W, Max, LSE, Sums, N: tl.constexpr, V: tl.constexpr, D:
             cols = start + group * 32 + tl.arange(0, 32)
             logits, _ = _scores(X, W, rows, cols, N, V, D, 32, 32, 64, CAP)
             total += tl.where(cols[None, :] < V, libdevice.exp(logits - maximum[:, None]), 0.0)
-        tl.store(Sums + rows * 32 + group, tl.sum(total, 1), rows < N)
+        tl.store(Sums + rows * 32 + group, _warp_sum(total), rows < N)
 
 
 @triton.jit
 def finish_normalizer(LSE, Sums, N: tl.constexpr):
     rows = tl.program_id(0) * 32 + tl.arange(0, 32)
     log_sum = tl.load(LSE + rows, rows < N, other=float("inf"))
-    if tl.min(log_sum, 0) < 0.01:
+    if tl.min(log_sum, 0) < 0.125:
         parts = tl.load(Sums + rows[:, None] * 32 + tl.arange(0, 32)[None, :], rows[:, None] < N, other=0.0)
-        tl.store(LSE + rows, libdevice.log(tl.sum(parts, 1)), log_sum < 0.01)
+        tl.store(LSE + rows, libdevice.log(_warp_sum(parts)), log_sum < 0.125)
 
 
 @triton.jit
