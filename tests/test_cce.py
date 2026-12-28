@@ -62,6 +62,25 @@ def test_cce_small_target_residual(shift, target, dtype, grad_rtol):
         assert (grad.float() - ref.float()).norm() <= grad_rtol * ref.float().norm()
 
 
+@pytest.mark.parametrize("vocab,target,gap", [(32768, 0, 24), (65536, 8192, 21), (151936, -1, 22)])
+def test_cce_wide_fp32_residual(vocab, target, gap):
+    # Include ordinary rows in both a replayed block and a separate block.
+    x = torch.zeros(33, 64, device="cuda")
+    w = torch.zeros(vocab, 64, device="cuda")
+    labels = torch.zeros(33, device="cuda", dtype=torch.long)
+    x[1, 0], w[target, 0], labels[1] = 1, gap, target % vocab
+    x.requires_grad_()
+    w.requires_grad_()
+    actual = cut_logprobs(x, w, labels)
+    expected = reference(x, w, labels, 0.0)
+    torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-5)
+    # Isolate the small gradient so larger gradients cannot hide the error.
+    grads = torch.autograd.grad(-actual[1] / 64, (x, w))
+    refs = torch.autograd.grad(-expected[1] / 64, (x, w))
+    for grad, ref in zip(grads, refs):
+        assert (grad - ref).norm() <= 1e-4 * ref.norm()
+
+
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
 @pytest.mark.parametrize("target_logit", [7.0, 20.0])
 def test_cce_high_confidence_target_gradient(dtype, target_logit):

@@ -35,6 +35,36 @@ def test_cce_bf16_centered_tile_reduction():
     torch.testing.assert_close(got, ref, atol=1e-7, rtol=1e-5)
 
 
+def test_cce_fp32_replay_workspace_and_tail():
+    from areno.accel.cce import _CutLogprobs
+
+    sizes = []
+
+    def project(x, w, labels, partial, maxima, target, *args, **kwargs):
+        maxima.zero_()
+        partial.fill_(128)
+
+    def replay(x, w, maximum, lse, sums, n, *args, **kwargs):
+        sizes.append((n, sums.shape))
+        assert lse.shape == maximum.shape == (n,)
+        sums[:n].fill_(512)
+
+    def finish(lse, sums, n, **kwargs):
+        lse.copy_(sums[:n].sum(1).log())
+
+    kernels = SimpleNamespace(
+        forward_kernel={(32, 128): project, (1, 128): project},
+        replay_normalizer={(32, 32): replay, (1, 32): replay},
+        finish_normalizer={(32,): finish, (1,): finish},
+    )
+    x = torch.zeros(1025, 1)
+    w = torch.zeros(16384, 1)
+    with patch.dict(sys.modules, {"areno.accel.kernels.cce": kernels}):
+        got = _CutLogprobs.apply(x, w, torch.zeros(1025, dtype=torch.long), 0.0, 0, None, 1)
+    assert sizes == [(1024, (1024, 32)), (1, (1024, 32))]
+    torch.testing.assert_close(got, -torch.full_like(got, 16384).log())
+
+
 def test_cce_default_and_backend_propagation():
     assert RuntimeConfig().cce
     for cls in (TrainerConfig, PolicyTrainerConfig):

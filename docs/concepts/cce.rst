@@ -30,6 +30,16 @@ on centered log probabilities. This avoids rounding a small log denominator
 into a large offset and reduces cancellation error in the target gradient
 when its probability is close to one. The legacy fallback is unchanged.
 
+For a single FP32 head with vocabulary size at least 16384 and divisible
+by four, a small shifted log denominator (below 0.125) triggers a second
+streaming projection for the affected 32-row block. Only those rows below
+the cutoff use the new sum. The reduction groups four consecutive entries
+per lane and combines lanes in the order used by the PyTorch 2.9 CUDA
+log-softmax for wide aligned rows. This targets agreement with that
+reference near saturation. It adds up to 128 KiB of scratch and can cost
+extra compute on confident predictions. Both reductions can lose relative
+precision against real arithmetic for very small gradients.
+
 Memory and performance
 ----------------------
 
