@@ -34,6 +34,21 @@ def configure_chat_template_enable_thinking(tokenizer, enable_thinking: bool | N
     setattr(tokenizer, _CHAT_TEMPLATE_ENABLE_THINKING_ATTR, bool(enable_thinking))
 
 
+def has_chat_template(tokenizer: Any) -> bool:
+    """Recognize native chat encoders as well as configured Jinja templates."""
+
+    if getattr(tokenizer, "chat_template", None):
+        return True
+    render = getattr(tokenizer, "apply_chat_template", None)
+    if not callable(render):
+        return False
+    # The default HF method requires a configured template. Tokenizers such
+    # as Qwen4 override it to encode messages and tool schemas directly.
+    from transformers import PreTrainedTokenizerBase
+
+    return getattr(render, "__func__", render) is not PreTrainedTokenizerBase.apply_chat_template
+
+
 def apply_chat_template_with_options(tokenizer, messages, **kwargs):
     """Apply a tokenizer chat template with AReno-level optional kwargs."""
 

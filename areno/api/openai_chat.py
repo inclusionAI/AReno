@@ -7,7 +7,7 @@ import time
 import uuid
 from typing import Any
 
-from areno.api.tokenizer import apply_chat_template_with_options, normalize_token_ids
+from areno.api.tokenizer import apply_chat_template_with_options, has_chat_template, normalize_token_ids
 from areno.api.tool_call_parser import ToolCallParser
 
 
@@ -72,7 +72,7 @@ def messages_to_prompt_tokens(
     """Tokenize an OpenAI-style message list with the model chat template."""
 
     messages = normalize_messages(messages)
-    if getattr(tokenizer, "chat_template", None):
+    if has_chat_template(tokenizer):
         messages = _embed_tools_in_system_message(tokenizer, messages, tools)
         kwargs: dict[str, Any] = {"tokenize": True, "add_generation_prompt": True}
         if tools:

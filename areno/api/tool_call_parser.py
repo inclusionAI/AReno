@@ -60,9 +60,9 @@ def infer_tool_call_parser_name(trainer: Any) -> str:
         or getattr(getattr(trainer, "_ctx", None), "model_path", "")
         or getattr(tokenizer, "name_or_path", "")
         or ""
-    ).lower()
+    )
     model_type = _read_model_type(model_path)
-    haystack = " ".join([template, model_path, model_type])
+    haystack = " ".join([template, model_path.lower(), model_type])
 
     if (
         "gpt_oss" in haystack
@@ -103,13 +103,16 @@ class QwenToolCallParser(JsonToolCallParser):
     def parse(self, content: str, tools: list[dict[str, Any]], tool_choice: Any) -> ToolCallParseResult:
         calls: list[dict[str, Any]] = []
         for block in self._block_re.findall(content):
+            # JSON inside a function parameter is data, never a second call.
+            if re.match(r"<function=", block, re.IGNORECASE):
+                calls.extend(_parse_angle_tool_calls(block, tools, tool_choice))
+                continue
             calls.extend(_parse_json_tool_calls(block, tools, _chosen_tool_name(tools, tool_choice)))
-            calls.extend(_parse_angle_tool_calls(block, tools, tool_choice))
             calls.extend(_parse_arg_key_value_tool_calls(block, tools, tool_choice))
         if calls:
             normal = content[: content.find("<tool_call>")].strip()
             return ToolCallParseResult(normal_text=normal, tool_calls=calls)
-        if _chosen_tool_name(tools, tool_choice) is None:
+        if "<tool_call>" in content or _chosen_tool_name(tools, tool_choice) is None:
             return ToolCallParseResult(normal_text=content)
         return super().parse(content, tools, tool_choice)
 
@@ -534,7 +537,7 @@ def _parse_minicpm_param_value(value: str) -> Any:
 
 _ANGLE_TOOL_BLOCK_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL | re.IGNORECASE)
 _ANGLE_FUNCTION_RE = re.compile(r"<function=([^>\s]+)>\s*(.*?)</function>", re.DOTALL | re.IGNORECASE)
-_ANGLE_PARAM_RE = re.compile(r"<parameter=([^>\s]+)>\s*(.*?)</parameter>", re.DOTALL | re.IGNORECASE)
+_ANGLE_PARAM_RE = re.compile(r"<parameter=([^>\s]+)>(.*?)</parameter>", re.DOTALL | re.IGNORECASE)
 _ARG_PAIR_RE = re.compile(
     r"<arg_key>\s*(.*?)\s*</arg_key>\s*<arg_value>\s*(.*?)\s*</arg_value>",
     re.DOTALL | re.IGNORECASE,
@@ -553,7 +556,16 @@ def _parse_angle_tool_calls(content: str, tools: list[dict[str, Any]], tool_choi
     for name, body in _ANGLE_FUNCTION_RE.findall(content):
         if not _tool_name_allowed(name, tools, tool_choice):
             continue
-        args = {key.strip(): _parse_minicpm_param_value(value.strip()) for key, value in _ANGLE_PARAM_RE.findall(body)}
+        properties = _tool_parameter_properties(name, tools)
+        args = {}
+        for key, value in _ANGLE_PARAM_RE.findall(body):
+            # Only the two framing line breaks belong to the protocol.
+            # Preserve indentation, blank lines and trailing newlines in files.
+            for newline in ("\r\n", "\n"):
+                if value.startswith(newline) and value.endswith(newline):
+                    value = value[len(newline) : -len(newline)]
+                    break
+            args[key] = _parse_schema_parameter_value(value, properties.get(key))
         calls.append(_openai_tool_call(name.strip(), args))
     return calls
 
@@ -591,6 +603,7 @@ def _parse_schema_parameter_value(value: str, schema: Any) -> Any:
     expected_type = schema.get("type") if isinstance(schema, dict) else None
     if expected_type == "string":
         return value
+    value = value.strip()
     if expected_type == "integer":
         try:
             return int(value)
@@ -637,6 +650,9 @@ register_tool_call_parser("qwen3", QwenToolCallParser)
 register_tool_call_parser("qwen3_5", QwenToolCallParser)
 register_tool_call_parser("qwen3_5_moe", QwenToolCallParser)
 register_tool_call_parser("qwen3_moe", QwenToolCallParser)
+register_tool_call_parser("qwen4", QwenToolCallParser)
+register_tool_call_parser("qwen4_moe", QwenToolCallParser)
+register_tool_call_parser("qwen4_moe_text", QwenToolCallParser)
 register_tool_call_parser("minicpm", MiniCPMToolCallParser)
 register_tool_call_parser("minicpmv46", MiniCPMToolCallParser)
 register_tool_call_parser("minicpmv47", MiniCPMToolCallParser)
