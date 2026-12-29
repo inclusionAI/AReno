@@ -177,6 +177,7 @@ class ServeState:
     tool_call_parser: ToolCallParser
     stop_token_ids: tuple[int, ...]
     eos_token_id: int | None
+    disable_thinking: bool = False
     active_tasks: set[asyncio.Task] = field(default_factory=set)
     admission: asyncio.Lock = field(default_factory=asyncio.Lock)
     training_tasks: set[asyncio.Task] = field(default_factory=set)
@@ -495,6 +496,9 @@ def create_app(
                 else {}
             ),
         )
+    # Resolve once in the server. Pi and its skill subprocesses cannot override it per request.
+    if os.environ.get("ARENO_DISABLE_THINKING") == "1":
+        chat_template_enable_thinking = False
     tokenizer = load_tokenizer(model_path)
     processor = load_processor(model_path)
     configure_chat_template_enable_thinking(tokenizer, chat_template_enable_thinking)
@@ -535,6 +539,8 @@ def create_app(
         processor = engine.processor
         configure_chat_template_enable_thinking(tokenizer, chat_template_enable_thinking)
         configure_chat_template_enable_thinking(processor, chat_template_enable_thinking)
+    # Some multimodal processors render through their own text tokenizer.
+    configure_chat_template_enable_thinking(getattr(processor, "tokenizer", None), chat_template_enable_thinking)
     generation_eos_token_ids = _generation_eos_token_ids(model_path, tokenizer)
     state = ServeState(
         model_path=model_path,
@@ -547,6 +553,7 @@ def create_app(
         tool_call_parser=get_tool_call_parser(infer_tool_call_parser_name(parser_trainer)),
         stop_token_ids=generation_eos_token_ids,
         eos_token_id=generation_eos_token_ids[0] if generation_eos_token_ids else None,
+        disable_thinking=chat_template_enable_thinking is False,
     )
     app = FastAPI(title="areno OpenAI-compatible server")
     app.state.areno_serve = state

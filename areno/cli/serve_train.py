@@ -23,7 +23,7 @@ from areno.api.agentic import _tool_call_loss_mask
 from areno.api.algorithms import get_algorithm
 from areno.api.data_utils import response_to_tokens_and_mask
 from areno.api.openai_chat import build_chat_completion_response, messages_to_prompt_tokens
-from areno.api.tokenizer import encode_generation_prompt, has_chat_template
+from areno.api.tokenizer import _looks_chat_formatted, has_chat_template, normalize_token_ids
 
 logger = logging.getLogger(__name__)
 
@@ -214,10 +214,17 @@ class Training:
 
         return seqs
 
+    def _text_prompt(self, text: str) -> list[int]:
+        # Preserve preformatted prompts unless the server must enforce its template.
+        if not self.state.disable_thinking and _looks_chat_formatted(text):
+            return normalize_token_ids(self.state.tokenizer.encode(text))
+        # Use the same chat encoder as evaluation, including native tokenizers.
+        return messages_to_prompt_tokens(self.state.tokenizer, [{"role": "user", "content": text}])
+
     async def sample(self, request: SampleRequest | AgentSample | AgentStep):
         tokenizer = self.state.tokenizer
         if isinstance(request, SampleRequest):
-            prompt = encode_generation_prompt(tokenizer, request.prompt)
+            prompt = self._text_prompt(request.prompt)
             seqs = await self._generate(prompt, request.n, request.max_tokens)
             texts = [tokenizer.decode(s.resp_tokens, skip_special_tokens=True) for s in seqs]
             return self._store([Trajectory([Turn(prompt, seq)]) for seq in seqs], completions=texts)
@@ -284,7 +291,7 @@ class Training:
                 if isinstance(ex, ChatExample):
                     prompt = chat_prompt(tokenizer, [m.model_dump(exclude_none=True) for m in ex.messages], ex.tools)
                 else:
-                    prompt = encode_generation_prompt(tokenizer, ex.prompt)
+                    prompt = self._text_prompt(ex.prompt)
                 tokens, mask = response_to_tokens_and_mask(prompt, ex.response, tokenizer, eos)
                 if len(tokens) > self.state.max_model_len or not any(mask) or all(mask):
                     raise HTTPException(422, "invalid prompt/target or context limit exceeded")
@@ -423,6 +430,7 @@ def install_training(app, state, trainer, token):
                 "pid": os.getpid(),
                 "model": state.model_path,
                 "context": state.max_model_len,
+                "disable_thinking": state.disable_thinking,
                 "version": training.version,
                 "checkpoint": training.checkpoint,
             }

@@ -58,8 +58,10 @@ def apply_chat_template_with_options(tokenizer, messages, **kwargs):
         kwargs["enable_thinking"] = bool(enable_thinking)
     try:
         return tokenizer.apply_chat_template(messages, **kwargs)
-    except TypeError:
-        if "enable_thinking" not in kwargs:
+    except TypeError as exc:
+        # A tool schema or another argument may need a retry. Keep the thinking
+        # setting for those retries unless the encoder rejects the switch itself.
+        if "enable_thinking" not in kwargs or "unexpected keyword argument 'enable_thinking'" not in str(exc):
             raise
         kwargs.pop("enable_thinking", None)
         return tokenizer.apply_chat_template(messages, **kwargs)

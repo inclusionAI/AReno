@@ -35,6 +35,23 @@ def test_native_encoder_shared_by_serve_and_agent_training():
     assert chat_prompt(tokenizer, messages, tools) == [12, 34, 56]
 
 
+def test_tool_schema_retry_keeps_disabled_thinking():
+    switches = []
+
+    class Native:
+        def apply_chat_template(self, messages, *, tools, enable_thinking=True, **kwargs):
+            switches.append(enable_thinking)
+            if not tools[0]["function"].get("parameters"):
+                raise TypeError("tool requires a parameters object")
+            return [42]
+
+    tokenizer = Native()
+    configure_chat_template_enable_thinking(tokenizer, False)
+    tools = [{"type": "function", "function": {"name": "lookup"}}]
+    assert messages_to_prompt_tokens(tokenizer, [{"role": "user", "content": "hi"}], tools=tools) == [42]
+    assert switches == [False, False]
+
+
 def test_unconfigured_hf_template_keeps_text_fallback():
     from transformers import PreTrainedTokenizerBase
 
