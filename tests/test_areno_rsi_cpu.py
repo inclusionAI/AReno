@@ -21,7 +21,8 @@ def test_rsi_goal_extension():
 
 @pytest.mark.parametrize("hub", ["modelscope", "hf"])
 @pytest.mark.parametrize("disable_thinking", [False, True])
-def test_rsi_dry_run(tmp_path, hub, disable_thinking):
+def test_rsi_dry_run(tmp_path, hub, disable_thinking, monkeypatch):
+    monkeypatch.setenv("ARENO_DISABLE_THINKING", "0")
     args = [] if hub == "modelscope" else ["--model-hub", hub]
     if disable_thinking:
         args.append("--disable-thinking")
@@ -36,6 +37,17 @@ def test_rsi_dry_run(tmp_path, hub, disable_thinking):
     assert "Pi goal mode=1" in result.stdout
     assert "--tp-size 1 --world-size 1 --max-running-prompts 2 " in result.stdout
     assert ("--disable-thinking" in result.stdout) == disable_thinking
+
+
+def test_rsi_disable_thinking_from_env(monkeypatch):
+    monkeypatch.setenv("ARENO_DISABLE_THINKING", "1")
+    result = subprocess.run(
+        ["bash", str(LAUNCHER), "--dry-run", "--offline", "--ckpt", "a/b", "--prompt", "hi"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.count("--disable-thinking") == 1
 
 
 def test_rsi_world_size_defaults_to_tp_size():
@@ -209,6 +221,7 @@ INSTALL""",
 @pytest.mark.parametrize("disable_thinking", [False, True])
 def test_rsi_launch_and_check_real_status(tmp_path, mode, applied, from_file, disable_thinking, monkeypatch):
     monkeypatch.delenv("ARENO_TRAIN_MAX_UPDATES", raising=False)
+    monkeypatch.delenv("ARENO_DISABLE_THINKING", raising=False)
     root = tmp_path / "source with spaces"
     cli = root / "areno/cli"
     cli.mkdir(parents=True)
@@ -255,6 +268,7 @@ sizes = ["--tp-size", "--world-size", "--max-running-prompts"]
 assert all(sys.argv.count(flag) == 1 for flag in sizes)
 assert [arg(flag) for flag in sizes] == os.environ["EXPECT_SERVE_SIZES"].split()
 assert sys.argv.count("--disable-thinking") == int(os.environ["EXPECT_DISABLE_THINKING"])
+assert os.environ["ARENO_DISABLE_THINKING"] == os.environ["EXPECT_DISABLE_THINKING"]
 assert arg("--model-path") == str(Path("resolved").resolve())
 assert "ARENO_TRAIN_MAX_UPDATES" not in os.environ
 assert os.environ["ARENO_TRAIN_AUTOSAVE"] == "1"
@@ -290,6 +304,7 @@ models = json.loads((agent / "models.json").read_text())
 assert models["providers"]["areno"]["baseUrl"] == os.environ["ARENO_TRAIN_URL"] + "/v1"
 assert sys.argv[sys.argv.index("--model")+1] == "areno/policy"
 assert "--disable-thinking" not in sys.argv and sys.argv[sys.argv.index("--thinking")+1] == "off"
+(agent.parent / "pi-thinking.txt").write_text(os.environ["ARENO_DISABLE_THINKING"])
 assert not {"--tp-size", "--world-size", "--max-running-prompts"}.intersection(sys.argv)
 assert "--append-system-prompt" not in sys.argv and "--system-prompt" not in sys.argv
 skills = Path(sys.argv[sys.argv.index("--skill") + 1])
@@ -410,6 +425,7 @@ if b"apply update" in prompt:
     assert ("Downloading 1/1" in result.stderr) == (setup == "--no-install")
     assert bool(list(tmp_path.glob("runs/rsi/run.*/pi.log"))) == (mode in {"print", "pipe", "goal", "plain", "paused"})
     run = next(tmp_path.glob("runs/rsi/run.*"))
+    assert (run / "pi-thinking.txt").read_text() == str(int(disable_thinking))
     received = (run / "received.txt").read_text()
     if mode == "empty":
         assert received == ""

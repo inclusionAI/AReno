@@ -32,7 +32,8 @@ Run [`areno-rsi`](areno-rsi) from any directory in Bash or Zsh. It serves your c
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/inclusionAI/AReno/main/areno-rsi) \
-  --ckpt Qwen/Qwen3.5-9B \
+  --ckpt Qwen/Qwen4-35B-A3B \
+  --disable-thinking \
   --prompt 'Train yourself to play Bash Game (take-away stones).'
 ```
 

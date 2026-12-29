@@ -97,6 +97,7 @@ def server(monkeypatch, tmp_path, request):
     fake = FakeBackend()
     monkeypatch.setattr(trainer, "get_backend_cls", lambda _: lambda: fake)
     monkeypatch.setenv("ARENO_TRAIN_TOKEN", "test-token")
+    monkeypatch.setenv("ARENO_DISABLE_THINKING", "1" if getattr(request, "param", None) == "disabled" else "0")
     if getattr(request, "param", None) == "no_directory":
         monkeypatch.delenv("ARENO_TRAIN_DIR", raising=False)
     else:
@@ -126,6 +127,67 @@ def server(monkeypatch, tmp_path, request):
 async def until(predicate):
     while not predicate():
         await asyncio.sleep(0.001)
+
+
+@pytest.mark.parametrize(("server", "expected"), [("disabled", False), ("default", None)], indirect=["server"])
+def test_session_thinking_policy_covers_eval_rollouts_and_sft(server, expected, monkeypatch):
+    # The server captures the setting at startup. Client overrides cannot change it.
+    monkeypatch.delenv("ARENO_DISABLE_THINKING")
+
+    async def scenario(client, fake, state):
+        rendered = []
+
+        def render(messages, **kwargs):
+            rendered.append((messages, kwargs))
+            return [7, 8] if kwargs.get("enable_thinking") is False else [1, 2]
+
+        # Native tokenizers such as Qwen4 have no Jinja template.
+        state.tokenizer.chat_template = None
+        state.tokenizer.apply_chat_template = render
+        status = (await client.get("/train/status", headers=AUTH)).json()
+        assert status["disable_thinking"] is (expected is False)
+        chat = {**CHAT, "chat_template_kwargs": {"enable_thinking": True}}
+        assert (await client.post("/v1/chat/completions", json=chat)).status_code == 200
+        plain = await client.post("/train/rollout", json={"prompt": "test", "n": 2}, headers=AUTH)
+        assert plain.status_code == 200
+        tools = [{"type": "function", "function": {"name": "lookup"}}]
+        agent = {**CHAT, "tools": tools}
+        first = await client.post("/train/rollout", json={**agent, "n": 2}, headers=AUTH)
+        step = {**CHAT, "group_id": first.json()["group_id"], "index": 0, "turn": 1}
+        assert (await client.post("/train/rollout", json=step, headers=AUTH)).status_code == 200
+        block = {"algo": "sft", "examples": [*SFT["examples"], {**agent, "response": "yes"}]}
+        assert (await client.post("/train", json=block, headers=AUTH)).status_code == 200
+        assert (await client.post("/v1/chat/completions", json=CHAT)).status_code == 200
+        assert len(rendered) == 7
+        assert all(opts.get("enable_thinking") is expected for _, opts in rendered)
+        assert rendered[0] == rendered[1] == rendered[4] == rendered[6]
+        assert rendered[2] == rendered[5] and rendered[3][1]["tools"] == tools
+        assert all(row.tokens[:2] == ([7, 8] if expected is False else [1, 2]) for row in fake.batch[0])
+
+    server(scenario)
+
+
+@pytest.mark.parametrize("server", ["disabled", "default"], indirect=True)
+def test_preformatted_prompts_follow_session_thinking_policy(server):
+    async def scenario(client, fake, state):
+        text = "Explain <|im_start|>assistant"
+        calls = []
+
+        def render(messages, **kwargs):
+            calls.append((messages, kwargs["enable_thinking"]))
+            return [7, 8]
+
+        state.tokenizer.apply_chat_template = render
+        assert (await client.post("/train/rollout", json={"prompt": text}, headers=AUTH)).status_code == 200
+        block = {"algo": "sft", "examples": [{"prompt": text, "response": "yes"}]}
+        assert (await client.post("/train", json=block, headers=AUTH)).status_code == 200
+        if state.disable_thinking:
+            assert calls == [([{"role": "user", "content": text}], False)] * 2
+        else:
+            assert not calls
+            assert fake.batch[0][0].tokens == state.tokenizer.encode(text) + [3, 3, 3, 9]
+
+    server(scenario)
 
 
 def test_block_drains_engine_then_resumes_with_new_weights(server):

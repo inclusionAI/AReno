@@ -578,9 +578,16 @@ requires a prompt and copies Pi's output to ``pi.log``. In goal mode an
 unfinished goal returns a nonzero exit code. Inspect ``goal.json`` in
 the run directory for the recorded plan and latest status.
 
-Pass ``--disable-thinking`` to ``areno-rsi`` to forward that flag to
-``areno serve``. Supported chat templates then receive ``enable_thinking=False``.
-If you omit the flag, the template uses its default. Pi's own
+Pass ``--disable-thinking`` to ``areno-rsi`` or set ``ARENO_DISABLE_THINKING=1``
+before launch. The server applies ``enable_thinking=False`` to supported chat
+templates for Pi, evaluation, rollout turns and SFT prompts. Pi and its
+skills inherit the setting. Requests need no extra fields and cannot
+override the server setting. With thinking disabled, a training ``prompt``
+is one user message even when it contains chat markers. Use ``messages``
+for multi-turn context. SFT targets stay unchanged.
+
+Check ``disable_thinking`` in ``GET /train/status`` to verify the session
+setting. By default, the template chooses its thinking mode. Pi's own
 ``--thinking off`` setting stays unchanged.
 
 The launcher forwards ``--tp-size``, ``--world-size`` and
