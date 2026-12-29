@@ -25,6 +25,13 @@ def _register_qwen35() -> None:
     register_adapter(Qwen35Adapter())
 
 
+def _register_qwen4() -> None:
+    from areno.models.qwen4 import Qwen4MoeAdapter
+    from areno.models.registry import register_adapter
+
+    register_adapter(Qwen4MoeAdapter())
+
+
 def _register_phi4mm() -> None:
     from areno.models.phi4mm import Phi4MMAdapter
     from areno.models.registry import register_adapter
@@ -101,6 +108,7 @@ _GROUPS = {
     "llama": _register_llama,
     "qwen3": _register_qwen3,
     "qwen3_5": _register_qwen35,
+    "qwen4_moe": _register_qwen4,
     "phi4mm": _register_phi4mm,
     "bailing": _register_bailing,
     "bailing_v3": _register_bailing_v3,
@@ -118,6 +126,7 @@ _MODEL_GROUPS = {
     "minicpmv4_6": "minicpmv46",
     "minicpmv4_7": "minicpmv47",
     "qwen3_moe": "qwen3",
+    "qwen4_moe_text": "qwen4_moe",
     "qwen3_5_moe": "qwen3_5",
     "qwen3_5_vl": "qwen3_5",
     "qwen3_5_vision": "qwen3_5",

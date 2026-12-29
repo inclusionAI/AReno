@@ -13,6 +13,7 @@ CHECKPOINTS = {
     "qwen3_5_vl": "Qwen/Qwen3.5-0.8B",
     "qwen3_5_moe": "Qwen/Qwen3.5-35B-A3B",
     "qwen3_5_vl_moe": "Qwen/Qwen3.5-35B-A3B",
+    "qwen4_moe": "Qwen/Qwen4-35B-A3B",
     "gemma4": "google/gemma-4-E2B-it",
     "llama": "meta-llama/Llama-3.2-1B-Instruct",
     "minicpmv46": "openbmb/MiniCPM-V-4.6",
