@@ -163,15 +163,16 @@ class Qwen35FullAttention(nn.Module):
         k = self.k_norm(k).to(dtype=k.dtype)
         position_ids = _align_position_ids_to_sequence_len(position_ids, seqlen)
         q, k = self.rope(q, k, position_ids)
-        out = (
-            self._forward_infer(q, k, v, infer_meta)
-            if infer_meta is not None
-            else self._forward_train(q, k, v, train_meta)
-        )
+        out = self._attend(hidden_states, q, k, v, position_ids, train_meta, infer_meta)
         out = out.contiguous().view(batch, seqlen, q_size)
         if gate is not None:
             out = out * _areno_sigmoid_no_compile(gate)
         return self.o_proj(out)
+
+    def _attend(self, hidden_states, q, k, v, position_ids, train_meta, infer_meta):
+        if infer_meta is not None:
+            return self._forward_infer(q, k, v, infer_meta)
+        return self._forward_train(q, k, v, train_meta)
 
     def _forward_train(
         self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, train_meta: TrainMeta | None

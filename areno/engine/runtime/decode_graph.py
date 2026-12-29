@@ -168,6 +168,10 @@ class DecodeGraph:
             capture_routing=capture_routing,
             tokens_per_seq=tokens_per_seq,
         )
+        # Some frozen embeddings live in file-backed host storage. Resolve
+        # those lookups outside capture and keep only the selected rows static.
+        self.prepare_inputs = getattr(model, "prepare_decode_inputs", None)
+        self.extra_inputs = self.prepare_inputs(self.input_ids, self.meta) if self.prepare_inputs else {}
         with self.accelerator.device(device):
             graph_type = self.accelerator.CUDAGraph if device.type == "cuda" else self.accelerator.NPUGraph
             self.graph = graph_type()
@@ -187,7 +191,9 @@ class DecodeGraph:
                 position_ids=self.position_ids,
                 infer_meta=self.meta,
             )
-        out = self.model(input_ids=self.input_ids, position_ids=self.position_ids, infer_meta=self.meta)
+        out = self.model(
+            input_ids=self.input_ids, position_ids=self.position_ids, infer_meta=self.meta, **self.extra_inputs
+        )
         return out.logits_shard, out.hidden_states
 
     @torch.inference_mode()
@@ -280,6 +286,9 @@ class DecodeGraph:
             self.cache_seqlens[actual : self.bucket].fill_(0)
             self.recurrent_slots[actual : self.bucket].fill_(self.scratch_recurrent_slot)
 
+        if self.prepare_inputs:
+            for key, value in self.prepare_inputs(self.input_ids, self.meta).items():
+                self.extra_inputs[key].copy_(value)
         self.graph.replay()
         assert self.logits_shard is not None
         return self.logits_shard
