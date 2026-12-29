@@ -148,11 +148,8 @@ class GptOssToolCallParser:
                 name = name.removeprefix("functions.")
             if name not in names or not _tool_name_allowed(name, tools, tool_choice):
                 continue
-            try:
-                arguments = json.loads(body[: ending.start()])
-            except json.JSONDecodeError:
-                continue
-            if isinstance(arguments, dict):
+            arguments = _parse_tool_arguments(body[: ending.start()])
+            if arguments is not None:
                 calls.append(_openai_tool_call(name, arguments))
         return ToolCallParseResult(normal_text="" if calls else content, tool_calls=calls)
 
@@ -259,6 +256,38 @@ def _parse_json_tool_calls(content: str, tools: list[dict[str, Any]], chosen_nam
     return calls
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("ambiguous duplicate argument key")
+    return obj
+
+
+def _parse_tool_arguments(payload: str) -> dict[str, Any] | None:
+    """Decode an isolated argument object, never prose or a tool-call envelope."""
+    payload = payload.strip()
+    decoder = json.JSONDecoder(object_pairs_hook=_unique_object)
+    try:
+        arguments, end = decoder.raw_decode(payload)
+        if not isinstance(arguments, dict):
+            return None
+        if end == len(payload):
+            return arguments
+
+        # A model may close the outer object before emitting more members.
+        # Decode those members separately so braces in strings are untouched
+        # and a suffix cannot replace an argument or introduce a second call.
+        tail = payload[end:].lstrip()
+        if not arguments or not tail.startswith(","):
+            return None
+        extra = decoder.decode("{" + tail[1:])
+        if not extra or arguments.keys() & extra.keys():
+            return None
+        return arguments | extra
+    except ValueError:
+        return None
+
+
 def _parse_json_call_object(obj: Any, chosen_name: str | None) -> tuple[str, dict[str, Any]] | None:
     if not isinstance(obj, dict):
         return None
@@ -279,7 +308,7 @@ def _parse_json_call_object(obj: Any, chosen_name: str | None) -> tuple[str, dic
     if not isinstance(name, str) or not name:
         return None
     if isinstance(args, str):
-        loaded = _load_json_object(args)
+        loaded = _parse_tool_arguments(args) if args.lstrip().startswith("{") else _load_json_object(args)
         if not isinstance(loaded, dict):
             return None
         args = loaded

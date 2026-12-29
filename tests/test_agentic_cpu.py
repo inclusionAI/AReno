@@ -1215,6 +1215,24 @@ def test_json_tool_call_parser_accepts_phi_parameters_wrapper():
     assert json.loads(parsed.tool_calls[0]["function"]["arguments"]) == {"square": 3}
 
 
+def test_string_tool_arguments_recover_members_without_overwriting_values():
+    tools = [{"type": "function", "function": {"name": "submit_bundle"}}]
+    first = {"items": ["book", "pen"], "note": 'braces }, and "quotes"'}
+    for parser, template in (
+        (JsonToolCallParser(), "{}"),
+        (QwenToolCallParser(), "<tool_call>{}</tool_call>"),
+    ):
+        for extra in ({"metadata": {"count": 2}}, {"items": ["replacement"]}):
+            args = json.dumps(first) + ", " + json.dumps(extra)[1:]
+            payload = template.format(json.dumps({"name": "submit_bundle", "arguments": args}))
+            calls = parser.parse(payload, tools, "auto").tool_calls
+            if "items" in extra:
+                assert not calls
+            else:
+                (call,) = calls
+                assert json.loads(call["function"]["arguments"]) == first | extra
+
+
 def test_json_tool_call_parser_rejects_explicit_direction_in_plain_text():
     tools = [
         {

@@ -116,3 +116,70 @@ def test_gpt_oss_shared_openai_response_cpu():
     assert choice["finish_reason"] == "tool_calls"
     assert choice["message"]["content"] is None
     assert choice["message"]["tool_calls"][0]["function"]["name"] == "choose_square"
+
+
+WRITE_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "write",
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                "required": ["path", "content"],
+            },
+        },
+    }
+]
+WRITE_HEADER = "<|start|>assistant<|channel|>commentary to=functions.write<|constrain|>json<|message|>"
+
+
+def test_gpt_oss_pi_write_misplaced_closing_brace_cpu():
+    from areno.agent.harness_proxy import stream_chunks
+
+    args = {"path": "report.md", "content": '# Report\n中文, "quotes", literal }, and {"a":1}\n'}
+    text = WRITE_HEADER + json.dumps(args) + ',\n "compressed":false}<|call|>'
+    tokenizer = SimpleNamespace(decode=lambda tokens, **kwargs: text)
+    response = build_chat_completion_response(
+        tokenizer=tokenizer,
+        model="policy",
+        prompt_tokens=5,
+        response_ids=[[1, 2, 3]],
+        finish_reasons=["stop"],
+        tools=WRITE_TOOLS,
+        tool_call_parser=get_tool_call_parser("gpt_oss"),
+    )
+    delta, finish = stream_chunks(response)
+    assert finish["choices"][0]["finish_reason"] == "tool_calls"
+    (call,) = delta["choices"][0]["delta"]["tool_calls"]
+    assert call["function"]["name"] == "write"
+    assert json.loads(call["function"]["arguments"]) == {**args, "compressed": False}
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        ', "path":"other.md"}<|call|>',
+        ', "extra":1,"extra":2}<|call|>',
+        ', "content":"replacement"}<|call|>',
+        ', "compressed":false}<|end|>',
+        ', "compressed":false}',
+        ', "compressed":<|call|>',
+        ', {"path":"other.md"}<|call|>',
+        ', "compressed":false} trailing text<|call|>',
+    ],
+)
+def test_gpt_oss_pi_write_rejects_ambiguous_or_incomplete_arguments_cpu(suffix):
+    text = WRITE_HEADER + '{"path":"report.md","content":"ok"}' + suffix
+    parsed = get_tool_call_parser("gpt_oss").parse(text, WRITE_TOOLS, "auto")
+    assert not parsed.tool_calls
+    assert parsed.normal_text == text
+
+
+def test_gpt_oss_recovers_outer_object_members_independent_of_tool_schema_cpu():
+    first = {"board": [["X", None]], "note": 'literal }, "not_a_member": 3}'}
+    more = {"options": {"moves": [1, 2]}, "turn": 3}
+    payload = json.dumps(first) + "  ,  " + json.dumps(more)[1:]
+    text = "to=functions.inspect_board<|message|>" + payload + "<|ghissue|>"
+    (call,) = get_tool_call_parser("gpt_oss").parse(text, TOOLS, "auto").tool_calls
+    assert json.loads(call["function"]["arguments"]) == first | more
