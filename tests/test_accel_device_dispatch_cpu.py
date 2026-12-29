@@ -562,3 +562,205 @@ def test_npu_chunked_prefill_is_rejected_before_cache_write(monkeypatch, native_
     monkeypatch.setattr(infer, "_store_prefill_cache", lambda *args: pytest.fail("unsupported prefix wrote cache"))
     with mode, pytest.raises(ValueError, match="cached prefix is not supported on NPU"):
         infer.FlashAttnInferBackend(backend)(q, q, q, cache, cache, meta)
+
+
+@pytest.mark.parametrize(
+    "case,expect_tiled",
+    [
+        ("t4_default", True),
+        ("t4_explicit_options", True),
+        ("bf16_unchanged", True),
+        ("non_t4_sm80", False),
+        ("head_dim_64", False),
+        ("head_dim_32", False),
+        ("sliding_window", False),
+        ("invalid_gqa", False),
+        ("mixed_dtype", False),
+        ("fp32_dtype", False),
+        ("flash_backend", False),
+        ("non_cuda_cpu", False),
+        ("non_int32_prefix", False),
+        ("non_int32_table", False),
+        ("non_int32_cu_seqlens", False),
+        ("table_rows_mismatch", False),
+        ("grad_enabled", False),
+        ("non_contiguous_cache", False),
+    ],
+)
+def test_fp16_cached_prefix_tiled_dispatch_and_fallbacks_cpu(monkeypatch, native_tensors, case, expect_tiled):
+    from areno.engine.layers.attention_backend import infer
+    from areno.engine.runtime.metadata import InferMeta
+
+    mode, make_tensor = native_tensors
+    device = "cpu" if case == "non_cuda_cpu" else "cuda:0"
+    dtype = torch.bfloat16 if case == "bf16_unchanged" else (torch.float32 if case == "fp32_dtype" else torch.float16)
+    dim = 64 if case in {"head_dim_64", "bf16_unchanged"} else (32 if case == "head_dim_32" else 128)
+    v_dim = 64 if case == "t4_explicit_options" else dim
+    q_heads = 3 if case == "invalid_gqa" else 4
+    kv_heads = 2
+    tokens = 5
+
+    q = make_tensor((1, tokens, q_heads, dim), dtype, device)
+    k = make_tensor((1, tokens, kv_heads, dim), dtype, device)
+    v = make_tensor((1, tokens, kv_heads, v_dim), torch.float32 if case == "mixed_dtype" else dtype, device)
+    if case == "non_contiguous_cache":
+        k_cache = make_tensor((4, kv_heads, 256, dim), dtype, device).transpose(1, 2)
+    else:
+        k_cache = make_tensor((4, 256, kv_heads, dim), dtype, device)
+    v_cache = make_tensor((4, 256, kv_heads, dim), dtype, device)
+
+    cu_dtype = torch.int64 if case == "non_int32_cu_seqlens" else torch.int32
+    prefix_dtype = torch.int64 if case == "non_int32_prefix" else torch.int32
+    table_dtype = torch.int64 if case == "non_int32_table" else torch.int32
+    table_rows = 3 if case == "table_rows_mismatch" else 2
+    meta = InferMeta(
+        mode="prefill",
+        cu_seqlens=make_tensor((3,), cu_dtype, device),
+        max_seqlen=3,
+        cache_seqlens=make_tensor((2,), prefix_dtype, device),
+        block_table=make_tensor((table_rows, 2), table_dtype, device),
+        cache_block_ids=make_tensor((tokens,), torch.int64, device),
+        cache_block_offsets=make_tensor((tokens,), torch.int64, device),
+    )
+
+    window_size = None
+    if case == "t4_explicit_options":
+        window_size = (-1, -1)
+    elif case in {"sliding_window", "bf16_unchanged"}:
+        window_size = (16, 0)
+    softmax_scale = 0.125 if case == "t4_explicit_options" else None
+    fixed_tiles = case == "t4_explicit_options"
+    update_cache = case != "t4_explicit_options"
+    backend = infer.FlashAttnInferBackend(
+        "flash" if case == "flash_backend" else "native",
+        fixed_native_tiles=fixed_tiles,
+    )
+
+    cap = (8, 0) if case in {"non_t4_sm80", "bf16_unchanged"} else (7, 5)
+    cap_calls = []
+
+    def fake_capability(dev=None):
+        cap_calls.append(dev)
+        return cap
+
+    monkeypatch.setattr(torch.cuda, "get_device_capability", fake_capability)
+
+    tiled_calls = []
+    store_calls = []
+    fallback_calls = []
+
+    def fake_tiled_forward(q_in, k_in, v_in, bounds, window, scale, **kwargs):
+        tiled_calls.append((q_in, k_in, v_in, bounds, window, scale, kwargs))
+        return make_tensor((q_in.shape[0], q_in.shape[1], kwargs["value_dim"]), q_in.dtype, str(q_in.device))
+
+    def fake_store(*args):
+        store_calls.append(args)
+
+    def fake_fallback(*args):
+        fallback_calls.append(args)
+        raise NativeReached("legacy_cached_prefix")
+
+    monkeypatch.setitem(
+        sys.modules, "areno.accel.kernels.native_attention", SimpleNamespace(tiled_forward=fake_tiled_forward)
+    )
+    monkeypatch.setattr(infer, "_store_prefill_cache", fake_store)
+    monkeypatch.setattr(infer, "_prefill_with_cached_prefix", fake_fallback)
+
+    grad_ctx = torch.enable_grad() if case == "grad_enabled" else torch.no_grad()
+    with mode, grad_ctx:
+        if case == "grad_enabled":
+            # Mark a cache tensor rather than q so FakeTensor reshape does not query a CUDA stream on CPU hosts.
+            k_cache = k_cache.detach().requires_grad_(True)
+        if expect_tiled:
+            out = backend(
+                q,
+                k,
+                v,
+                k_cache,
+                v_cache,
+                meta,
+                window_size=window_size,
+                softmax_scale=softmax_scale,
+                update_cache=update_cache,
+            )
+            assert out.shape == (1, tokens, q_heads, v_dim)
+            assert len(tiled_calls) == 1
+            assert len(fallback_calls) == 0
+            assert len(store_calls) == int(update_cache)
+            _, _, _, _, win, scale, kwargs = tiled_calls[0]
+            assert win == (16 if case == "bf16_unchanged" else -1)
+            assert scale == pytest.approx(0.125 if case == "t4_explicit_options" else dim**-0.5)
+            assert kwargs["value_dim"] == v_dim
+            assert kwargs["fixed_tiles"] is fixed_tiles
+            assert kwargs["table"] is meta.block_table
+            assert kwargs["prefix"] is meta.cache_seqlens
+        else:
+            with pytest.raises(NativeReached, match="^legacy_cached_prefix$"):
+                backend(
+                    q,
+                    k,
+                    v,
+                    k_cache,
+                    v_cache,
+                    meta,
+                    window_size=window_size,
+                    softmax_scale=softmax_scale,
+                    update_cache=update_cache,
+                )
+            assert len(tiled_calls) == 0
+            assert len(fallback_calls) == 1
+            if case == "non_cuda_cpu":
+                assert cap_calls == []
+
+
+@pytest.mark.parametrize("phase", ["fresh_prefill", "decode"])
+def test_fp16_fresh_prefill_and_decode_stay_off_tiled_forward_cpu(monkeypatch, native_tensors, phase):
+    from areno.engine.layers.attention_backend import infer
+    from areno.engine.runtime.metadata import InferMeta
+
+    mode, make_tensor = native_tensors
+    device = "cuda:0"
+    dtype = torch.float16
+    dim = 128
+    tokens = 1 if phase == "decode" else 5
+    q = make_tensor((1, tokens, 4, dim), dtype, device)
+    k = make_tensor((1, tokens, 2, dim), dtype, device)
+    v = make_tensor((1, tokens, 2, dim), dtype, device)
+    cache = make_tensor((4, 256, 2, dim), dtype, device)
+    meta = InferMeta(
+        mode="decode" if phase == "decode" else "prefill",
+        cu_seqlens=None if phase == "decode" else make_tensor((2,), torch.int32, device),
+        max_seqlen=None if phase == "decode" else tokens,
+        cache_seqlens=make_tensor((1,), torch.int32, device) if phase == "decode" else None,
+        block_table=make_tensor((1, 2), torch.int32, device),
+        cache_block_ids=make_tensor((tokens,), torch.int64, device),
+        cache_block_offsets=make_tensor((tokens,), torch.int64, device),
+    )
+
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda dev=None: (7, 5))
+    monkeypatch.setitem(
+        sys.modules,
+        "areno.accel.kernels.native_attention",
+        SimpleNamespace(tiled_forward=lambda *args, **kwargs: pytest.fail(f"unexpected tiled_forward for {phase}")),
+    )
+    monkeypatch.setattr(infer, "_store_prefill_cache", lambda *args: None)
+    monkeypatch.setattr(infer, "_native_prefill", lambda *args: (_ for _ in ()).throw(NativeReached("native_prefill")))
+    monkeypatch.setattr(
+        infer, "_native_decode", lambda *args, **kwargs: (_ for _ in ()).throw(NativeReached("native_decode"))
+    )
+
+    expected = "native_decode" if phase == "decode" else "native_prefill"
+    with mode, pytest.raises(NativeReached, match=f"^{expected}$"):
+        infer.FlashAttnInferBackend("native")(q, k, v, cache, cache, meta)
+
+
+def test_infer_backend_import_does_not_load_native_attention_triton_module():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; import areno.engine.layers.attention_backend.infer; "
+            "assert 'areno.accel.kernels.native_attention' not in sys.modules",
+        ],
+        check=True,
+    )
