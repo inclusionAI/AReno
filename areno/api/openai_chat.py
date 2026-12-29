@@ -192,9 +192,14 @@ def build_chat_completion_response(
     response_logprobs = response_logprobs or [[] for _ in response_ids]
     choices: list[dict[str, Any]] = []
     completion_tokens = 0
+    visible_text = getattr(tool_call_parser, "visible_text", None)
     for index, token_ids in enumerate(response_ids):
         raw_text = _decode(tokenizer, token_ids, skip_special_tokens=False)
-        display_text = _decode(tokenizer, token_ids, skip_special_tokens=True)
+        # Decode channel boundaries before dropping special tokens. Otherwise
+        # role and channel names become ordinary text in the assistant reply.
+        display_text = visible_text(raw_text) if visible_text is not None else None
+        if display_text is None:
+            display_text = _decode(tokenizer, token_ids, skip_special_tokens=True)
         display_text, stop_hit = _trim_stop_strings(display_text, stop_strings)
         completion_tokens += len(token_ids)
         tool_calls = (

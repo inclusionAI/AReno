@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -125,13 +126,10 @@ class GptOssToolCallParser:
     name = "gpt_oss"
     _header_start = re.compile(r"^(?:assistant\b)?\s*(?:to=|<\|(?:channel|meta_sep)\|>)")
     _recipient = re.compile(r"(?:^|\s)to=([^\s<]+)")
-    _ending = re.compile(r"<\|(?:call|ghissue|end|return|fim_suffix)\|>")
+    _ending = re.compile(r"<\|(?:call|ghissue|end|return|fim_suffix|endoftext)\|>")
+    _channel = re.compile(r"<\|(?:channel|meta_sep)\|>(\w+)")
 
-    def parse(self, content: str, tools: list[dict[str, Any]], tool_choice: Any) -> ToolCallParseResult:
-        if not tools or tool_choice == "none":
-            return ToolCallParseResult(normal_text=content)
-        names = _tool_names(tools)
-        calls = []
+    def _frames(self, content: str) -> Iterator[tuple[str, str]]:
         for index, frame in enumerate(content.split("<|start|>")):
             header, separator, body = frame.partition("<|message|>")
             header = header.strip()
@@ -139,6 +137,27 @@ class GptOssToolCallParser:
                 continue
             if index > 0 and not re.match(r"assistant\b", header):
                 continue
+            yield header, body
+
+    def visible_text(self, content: str) -> str | None:
+        """Return user-facing Harmony messages, or None for unframed text."""
+        visible = []
+        # A length limit can cut the first channel header before its message.
+        framed = bool(self._channel.match(content.lstrip().removeprefix("<|start|>").removeprefix("assistant")))
+        for header, body in self._frames(content):
+            framed = True
+            channel = self._channel.search(header)
+            if not channel or channel[1] not in {"final", "commentary"} or self._recipient.search(header):
+                continue
+            visible.append(self._ending.split(body, maxsplit=1)[0])
+        return "\n".join(visible) if framed else None
+
+    def parse(self, content: str, tools: list[dict[str, Any]], tool_choice: Any) -> ToolCallParseResult:
+        if not tools or tool_choice == "none":
+            return ToolCallParseResult(normal_text=content)
+        names = _tool_names(tools)
+        calls = []
+        for header, body in self._frames(content):
             recipient = self._recipient.search(header)
             ending = self._ending.search(body)
             if recipient is None or ending is None or ending[0] not in {"<|call|>", "<|ghissue|>"}:

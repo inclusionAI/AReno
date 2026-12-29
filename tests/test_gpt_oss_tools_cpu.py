@@ -183,3 +183,48 @@ def test_gpt_oss_recovers_outer_object_members_independent_of_tool_schema_cpu():
     text = "to=functions.inspect_board<|message|>" + payload + "<|ghissue|>"
     (call,) = get_tool_call_parser("gpt_oss").parse(text, TOOLS, "auto").tool_calls
     assert json.loads(call["function"]["arguments"]) == first | more
+
+
+@pytest.mark.parametrize("channel", ["channel", "meta_sep"])
+@pytest.mark.parametrize(
+    "tail, expected",
+    [
+        ("<|channel|>final<|message|>Done.<|return|>", "Done."),
+        ("<|channel|>final<|message|>Partial", "Partial"),
+        ("<|channel|>final<|message|>Done.<|endoftext|>", "Done."),
+        ("<|channel|>commentary<|message|>Working.<|end|>", "Working."),
+        ("<|channel|>analysis<|message|>unfinished", ""),
+        ('<|channel|>commentary to=functions.write<|message|>{"path":', ""),
+    ],
+)
+def test_harmony_visible_content_cpu(channel, tail, expected):
+    from areno.agent.harness_proxy import stream_chunks
+
+    raw = (
+        "<|channel|>analysis<|message|>hidden<|end|>"
+        "<|start|>assistant<|channel|>analysis<|message|>more<|end|>"
+        "<|start|>assistant" + tail
+    ).replace("<|channel|>", f"<|{channel}|>")
+    tokenizer = SimpleNamespace(decode=lambda ids, skip_special_tokens: "flattened" if skip_special_tokens else raw)
+    response = build_chat_completion_response(
+        tokenizer=tokenizer,
+        model="policy",
+        prompt_tokens=1,
+        response_ids=[[1, 2, 3]],
+        finish_reasons=["length"],
+        tool_call_parser=get_tool_call_parser("gpt_oss"),
+        include_areno_metadata=True,
+        stop_strings=["hidden"],
+    )
+    assert response["choices"][0]["message"] == {"role": "assistant", "content": expected}
+    assert response["choices"][0]["finish_reason"] == "length"
+    assert response["areno"]["response_tokens"] == [1, 2, 3]
+    delta, _ = stream_chunks(response)
+    assert delta["choices"][0]["delta"]["content"] == expected
+
+
+def test_harmony_plain_text_cpu():
+    parser = get_tool_call_parser("gpt_oss")
+    assert parser.visible_text("A literal assistantanalysis string.") is None
+    assert parser.visible_text("<|channel|>analysis") == ""
+    assert parser.visible_text("<|channel|>final<|message|>assistantanalysis") == "assistantanalysis"
