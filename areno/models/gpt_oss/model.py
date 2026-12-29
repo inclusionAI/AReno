@@ -27,7 +27,7 @@ from areno.engine.checkpoints.common import load_checkpoint_weights, save_checkp
 from areno.engine.config import ModelConfig, _parse_dtype
 from areno.engine.layers.attention import CausalSelfAttention
 from areno.engine.layers.attention_backend.infer import _store_decode_cache, _store_prefill_cache
-from areno.engine.layers.linear import RowParallelLinear, mark_tensor_parallel_parameter
+from areno.engine.layers.linear import RowParallelLinear, mark_tensor_parallel_parameter, projection_weight
 from areno.engine.layers.norm import RMSNorm
 from areno.engine.layers.vocab import VocabParallelEmbedding, VocabParallelLMHead
 from areno.engine.parallel.collectives import all_reduce, copy_to_tensor_parallel_region
@@ -118,34 +118,44 @@ class GptOssExperts(nn.Module):
         if config.num_experts % ctx.world_size:
             raise ValueError("expert count must be divisible by TP")
         self.native_projection = config.attn_backend == "native"
-        self.count = config.num_experts // ctx.world_size
-        self.start = ctx.rank * self.count
+        self.local_num_experts = config.num_experts // ctx.world_size
+        self.local_expert_start = ctx.rank * self.local_num_experts
         h, i = config.hidden_size, config.moe_intermediate_size
-        self.gate_up_proj = nn.Parameter(torch.empty(self.count, 2 * i, h, dtype=config.dtype))
-        self.down_proj = nn.Parameter(torch.empty(self.count, h, i, dtype=config.dtype))
-        self.gate_up_proj_bias = nn.Parameter(torch.empty(self.count, 2 * i, dtype=config.dtype))
-        self.down_proj_bias = nn.Parameter(torch.empty(self.count, h, dtype=config.dtype))
+        self.hidden_size, self.intermediate_size = h, i
+        self.gate_up_proj = projection_weight(self.local_num_experts, 2 * i, h, dtype=config.dtype)
+        self.down_proj = projection_weight(self.local_num_experts, h, i, dtype=config.dtype)
+        self.lora_slots = nn.ModuleDict()
+        self.gate_up_proj_bias = nn.Parameter(torch.empty(self.local_num_experts, 2 * i, dtype=config.dtype))
+        self.down_proj_bias = nn.Parameter(torch.empty(self.local_num_experts, h, dtype=config.dtype))
         for p in self.parameters():
             mark_tensor_parallel_parameter(p, True, sequence_parallel=False, tp_grad_allreduce=False)
-        self.fused_config = FusedMoeConfig(self.count, h, i, config.num_experts_per_tok)
+        self.fused_config = FusedMoeConfig(self.local_num_experts, h, i, config.num_experts_per_tok)
         hf = config.hf_text_config or {}
         self.alpha = float(hf.get("swiglu_alpha", 1.702))
         self.limit = float(hf.get("swiglu_limit", 7.0))
 
+    def install_lora_component(self, component: str, slot: nn.Module) -> None:
+        self.lora_slots[component] = slot
+
     def forward(self, x, ids, weights):
-        if not torch.is_grad_enabled() or (
-            self.native_projection and x.is_cuda and x.dtype in (torch.bfloat16, torch.float16)
-        ):
-            local = (ids >= self.start) & (ids < self.start + self.count)
-            local_ids = (ids - self.start).clamp(0, self.count - 1).int()
+        packed = getattr(self, "quantized_gate_up", None)
+        slots = self.lora_slots if self.lora_slots and next(iter(self.lora_slots.values())).enabled else {}
+        adapted = packed is not None or bool(slots)
+        native = x.is_cuda and x.dtype in (torch.bfloat16, torch.float16)
+        if adapted and not native:
+            raise ValueError("GPT-OSS routed adapters require CUDA BF16/FP16 activations")
+        if not torch.is_grad_enabled() or (native and (self.native_projection or adapted)):
+            start, count = self.local_expert_start, self.local_num_experts
+            local = (ids >= start) & (ids < start + count)
+            local_ids = (ids - start).clamp(0, count - 1).int()
             local_weights = weights.float() * local
-            if torch.is_grad_enabled():
+            if torch.is_grad_enabled() or adapted:
                 from areno.accel.kernels.nf4_moe import routed_limited_swiglu_experts
 
                 out = routed_limited_swiglu_experts(
                     x,
-                    self.gate_up_proj,
-                    self.down_proj,
+                    self.gate_up_proj if packed is None else packed,
+                    self.down_proj if packed is None else self.quantized_down,
                     self.gate_up_proj_bias,
                     self.down_proj_bias,
                     local_ids,
@@ -153,6 +163,7 @@ class GptOssExperts(nn.Module):
                     self.fused_config,
                     self.alpha,
                     self.limit,
+                    slots,
                 )
                 return all_reduce(out)
             out = areno_fused_experts(
@@ -170,7 +181,7 @@ class GptOssExperts(nn.Module):
             )
             return all_reduce(out)
         routed, route_weights, token_ids, counts = areno_moe_topk_permute(
-            x, ids.long(), weights.float(), self.start, self.count
+            x, ids.long(), weights.float(), self.local_expert_start, self.local_num_experts
         )
         hidden = areno_grouped_linear(routed, self.gate_up_proj, counts)
         hidden = limited_swiglu(grouped_bias(hidden, self.gate_up_proj_bias, counts), self.alpha, self.limit)
@@ -265,6 +276,13 @@ class GptOssForCausalLM(Qwen3ForCausalLM):
 
 class GptOssAdapter(ModelAdapter):
     name = "gpt_oss"
+    supports_qlora = True
+
+    @property
+    def lora_initializer(self):
+        from areno.adapters.lora import _initialize_qwen3_lora
+
+        return _initialize_qwen3_lora
 
     def match_hf_config(self, hf_config):
         return hf_config.get("model_type") == "gpt_oss"
@@ -294,6 +312,7 @@ class GptOssAdapter(ModelAdapter):
             max_position_embeddings=int(hf.get("max_position_embeddings", 131072)),
             rope_theta=float(hf.get("rope_theta", 150000)),
             rms_norm_eps=float(hf.get("rms_norm_eps", 1e-5)),
+            enable_moe_block=True,
             num_experts=int(hf["num_local_experts"]),
             num_experts_per_tok=int(hf["num_experts_per_tok"]),
             qkv_bias=True,

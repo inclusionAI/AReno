@@ -50,6 +50,23 @@ def test_native_rollout_matches_train_logprobs(model_env, tmp_path):
     _assert_rollout_logprobs(model_path, config, tmp_path, prompt_len=4096, response_len=4096, seed=635)
 
 
+@pytest.mark.parametrize("qlora", [False, True], ids=["lora", "qlora"])
+def test_gpt_oss_adapter_rollout_matches_train_logprobs(qlora, tmp_path):
+    model_path = os.getenv("ARENO_E2E_GPT_OSS_MODEL")
+    if not model_path or not torch.cuda.is_available():
+        pytest.skip("requires CUDA and a GPT-OSS checkpoint in ARENO_E2E_GPT_OSS_MODEL")
+
+    config = CudaConfig(
+        devices=[0],
+        max_running_prompts=1,
+        sequence_parallel=False,
+        runtime={"compile_model": False, "decode_graph_buckets": [1]},
+        lora=LoraConfig(qlora=qlora),
+    )
+    # Cross both the 128-token sliding window and the first KV page boundary.
+    _assert_rollout_logprobs(model_path, config, tmp_path, prompt_len=248, response_len=32, seed=635)
+
+
 @pytest.mark.parametrize("routing_replay", [False, True], ids=["default-routing", "routing-replay"])
 def test_ling_qlora_32k_rollout_matches_train_logprobs(routing_replay, tmp_path, monkeypatch):
     model_path = os.getenv("ARENO_E2E_LING_QLORA_MODEL")

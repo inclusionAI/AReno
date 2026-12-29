@@ -10,6 +10,7 @@ import numpy as np
 import torch
 
 from areno import Trainer
+from areno.adapters import LoraConfig
 from areno.api import CudaConfig, SamplingParams, TrainSequence
 from areno.api.algorithms import sft_loss_fn
 from areno.engine.parallel.collectives import all_gather_last_dim
@@ -110,6 +111,9 @@ def reference(args):
 def training(args):
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
+    lora = None
+    if args.lora or args.qlora or args.adapter_path:
+        lora = LoraConfig(qlora=args.qlora, adapter_path=args.adapter_path)
     trainer = Trainer(
         args.tp,
         args.model,
@@ -117,6 +121,7 @@ def training(args):
             tp_size=args.tp,
             devices=list(range(args.tp)),
             sequence_parallel=False,
+            lora=lora,
             optimizer={"lr": 1e-6, "grad_clip_norm": 1.0, "adam_8bit": args.adam_8bit},
             runtime={"compile_model": False, "activation_checkpointing": True, "decode_graph_buckets": [1, 2]},
         ),
@@ -132,7 +137,7 @@ def training(args):
         records = []
         for step in range(0 if args.rollout_only else 2):
             loss_fn = sft_loss_fn
-            if args.measure_rollout_diff:
+            if lora or args.measure_rollout_diff:
                 from areno.api.tokenizer import encode_generation_prompt
 
                 prompts = ["What is the capital of France?", "What is 2 + 2?"]
@@ -147,6 +152,7 @@ def training(args):
                 for prompt, result in zip(prompts, generated, strict=True):
                     prefix = encode_generation_prompt(tokenizer, prompt)
                     sequence = result.sequences[0]
+                    assert len(sequence.resp_tokens) == len(sequence.resp_logprobs) == 8
                     batch.append(
                         TrainSequence(
                             tokens=prefix + sequence.resp_tokens,
@@ -160,6 +166,9 @@ def training(args):
             assert metrics and all(math.isfinite(float(x)) for x in metrics.values() if isinstance(x, float | int))
             records.append(metrics)
             print("TRAIN_STEP", step, json.dumps(metrics), flush=True)
+            if lora:
+                assert metrics["grad_norm"] > 0 and metrics["adapter_version"] == step + 1
+                assert metrics["mean_abs_logprob_diff"] == metrics["max_abs_logprob_diff"] == 0.0
         trainer.begin_rollout_session()
         try:
             prompt = tokenizer.apply_chat_template(
@@ -177,13 +186,19 @@ def training(args):
                 expected = json.loads(Path(args.expected_generation).read_text())
                 assert generation["tokens"] == expected["tokens"], "reload changed greedy tokens"
                 torch.testing.assert_close(
-                    torch.tensor(generation["logprobs"]), torch.tensor(expected["logprobs"]), atol=1e-5, rtol=1e-5
+                    torch.tensor(generation["logprobs"]),
+                    torch.tensor(expected["logprobs"]),
+                    atol=0 if lora else 1e-5,
+                    rtol=0 if lora else 1e-5,
                 )
                 print("RELOAD_GENERATION_OK", flush=True)
         finally:
             trainer.end_rollout_session()
         if not args.rollout_only:
-            trainer.save_checkpoint(str(output / "trained"))
+            if lora:
+                trainer.export_adapter(str(output / "trained"))
+            else:
+                trainer.save_checkpoint(str(output / "trained"))
         (output / "training.json").write_text(json.dumps(records, indent=2))
         print("TRAIN_SAVE_OK", flush=True)
     except BaseException:
@@ -203,6 +218,10 @@ def main():
     p.add_argument("--fp32", action="store_true")
     p.add_argument("--tp", type=int, default=2)
     p.add_argument("--adam-8bit", action="store_true")
+    adapters = p.add_mutually_exclusive_group()
+    adapters.add_argument("--lora", action="store_true")
+    adapters.add_argument("--qlora", action="store_true")
+    adapters.add_argument("--adapter-path")
     p.add_argument("--rollout-only", action="store_true")
     p.add_argument("--expected-generation")
     p.add_argument("--measure-rollout-diff", action="store_true")

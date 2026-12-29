@@ -48,7 +48,7 @@ from areno.engine.checkpoints.io import (
     policy_plan_scope,
     rank0_tensor,
 )
-from areno.engine.layers.linear import _shard_range
+from areno.engine.layers.linear import _shard_range, projection_device
 from areno.engine.parallel.context import get_tp_context
 
 
@@ -723,10 +723,12 @@ def load_layer_op(
 
             blocks = _read_tp_shard(index, tensor_key + "_blocks", 0, rank, world_size)
             scales = _read_tp_shard(index, tensor_key + "_scales", 0, rank, world_size)
-            value = dequantize_mxfp4(blocks, scales, dst.dtype, dst.device)
+            # QLoRA may stage the dense destination on the host. Decode one
+            # projection on its compute device to avoid expanding CPU int64 codes.
+            value = dequantize_mxfp4(blocks, scales, dst.dtype, projection_device(dst))
         if tuple(value.shape) != tuple(dst.shape):
             raise ValueError(f"checkpoint shape mismatch for {tensor_key}: {tuple(value.shape)} != {tuple(dst.shape)}")
-        dst.copy_(value.to(device=dst.device, dtype=dst.dtype))
+        dst.copy_(value)
         return
     if isinstance(op, ParallelTensorSpec):
         dst = attr_path(module, op.attr)
