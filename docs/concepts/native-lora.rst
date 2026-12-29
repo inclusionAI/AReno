@@ -14,6 +14,7 @@ Native LoRA currently supports these CUDA model adapters:
 
 * Qwen3
 * Qwen3-MoE
+* GPT-OSS-20B
 * Qwen3.5 dense text and multimodal language backbones
 * Gemma4 dense text and Unified language backbones with frozen media modules
 * Bailing-MoE V3 checkpoints with ``no_kda_lora=true``
@@ -43,9 +44,18 @@ tower or projector is rejected.
 
 Use ``--qlora --lora-rank 8`` for a frozen NF4 base with double quantization.
 CUDA QLoRA supports the dense and MoE variants of Qwen3 and Qwen3.5,
-the Phi-4 Multimodal and Gemma4 dense language backbones, and Bailing-MoE V3. Qwen3.5-MoE packs both
+GPT-OSS-20B, the Phi-4 Multimodal and Gemma4 dense language backbones,
+and Bailing-MoE V3. Qwen3.5-MoE packs both
 routed expert matrices in NF4 and supports adapters on routed and shared
 experts as well as attention projections.
+
+GPT-OSS-20B uses the default targets. The three MLP targets adapt each
+routed expert separately. Router weights, biases and attention sinks stay
+frozen. AReno decodes the MXFP4 expert tensors in the ModelScope checkpoint
+``openai-mirror/gpt-oss-20b`` to BF16 during loading. With ``--qlora``, it
+then packs the attention and expert projections into NF4. Reload the
+adapter with the same base checkpoint and TP size. Use native attention
+and disable sequence parallelism.
 
 Phi-4 Multimodal uses its checkpoint projection names ``qkv_proj``,
 ``o_proj``, ``gate_up_proj``, and ``down_proj``. Its vision and speech LoRA

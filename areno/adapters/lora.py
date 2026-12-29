@@ -620,8 +620,12 @@ def _install_moe_slots(
     runtime_state: _AdapterRuntimeState,
     slots: dict[str, LoraSlot | RoutedExpertLoraSlot],
 ) -> set[str]:
-    gate_up_weight = experts.gate_up_weight if hasattr(experts, "gate_up_weight") else experts.linear_fc1.weight
-    down_weight = experts.down_weight if hasattr(experts, "down_weight") else experts.linear_fc2.weight
+    if hasattr(experts, "gate_up_weight"):
+        gate_up_weight, down_weight = experts.gate_up_weight, experts.down_weight
+    elif hasattr(experts, "gate_up_proj"):
+        gate_up_weight, down_weight = experts.gate_up_proj, experts.down_proj
+    else:
+        gate_up_weight, down_weight = experts.linear_fc1.weight, experts.linear_fc2.weight
     components = (
         ("gate_proj", experts.hidden_size, experts.intermediate_size, gate_up_weight),
         ("up_proj", experts.hidden_size, experts.intermediate_size, gate_up_weight),

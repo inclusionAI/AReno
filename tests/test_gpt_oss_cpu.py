@@ -123,3 +123,35 @@ def test_harmony_prompt_is_not_wrapped_twice_cpu():
             raise AssertionError("preformatted Harmony must not be wrapped twice")
 
     assert encode_generation_prompt(Tokenizer(), "<|start|>user<|message|>Hi<|end|>") == [1, 2, 3]
+
+
+@pytest.mark.parametrize("qlora", [False, True])
+def test_gpt_oss_lora_targets_and_frozen_base_cpu(qlora):
+    from areno.adapters import LoraConfig, initialize_lora
+    from areno.adapters.qlora import initialize_qlora
+    from areno.models.registry import build_model
+
+    config = GptOssAdapter().config_from_hf({**tiny_config(), "intermediate_size": 64})
+    model = build_model(config)
+    for parameter in model.parameters():
+        torch.nn.init.normal_(parameter, std=0.02)
+    base = tuple(model.parameters())
+    registry = initialize_lora(model, LoraConfig(rank=4, qlora=qlora), seed=3)
+    assert all(not parameter.requires_grad for parameter in base)
+    assert set(registry.parameters()) == {p for p in model.parameters() if p.requires_grad}
+    assert len(registry.slots) == 7 * config.num_hidden_layers
+    experts = model.layers[0].mlp.experts
+    assert set(experts.lora_slots) == {"gate_proj", "up_proj", "down_proj"}
+    assert experts.lora_slots["gate_proj"].lora_B.shape == (4, 64, 4)
+    assert experts.lora_slots["down_proj"].lora_A.shape == (4, 4, 64)
+    assert all(slot.enabled for slot in registry.slots.values())
+    with registry.base_only():
+        assert not any(slot.enabled for slot in registry.slots.values())
+    if qlora:
+        memory = initialize_qlora(model)
+        assert memory["projections"] == 4 * config.num_hidden_layers
+        assert memory["quantized_weight_bytes"] < memory["original_weight_bytes"]
+        assert experts.gate_up_proj is experts.down_proj is None
+        assert experts.quantized_gate_up.shape == (4, 128, 32)
+        assert experts.quantized_down.shape == (4, 32, 64)
+        assert experts.down_proj_bias.shape == (4, 32)

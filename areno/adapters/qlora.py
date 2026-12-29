@@ -16,6 +16,7 @@ from areno.engine.layers.linear import (
 @torch.no_grad()
 def initialize_qlora(model):
     from areno.models.bailing_v3.model import ArenoGroupedLinear
+    from areno.models.gpt_oss.model import GptOssExperts
     from areno.models.qwen3.model import Qwen3MoeExperts
     from areno.models.registry import _adapter
 
@@ -25,6 +26,8 @@ def initialize_qlora(model):
     for module in list(model.modules()):
         if isinstance(module, Qwen3MoeExperts):
             weights = (("gate_up_weight", "quantized_gate_up"), ("down_weight", "quantized_down"))
+        elif isinstance(module, GptOssExperts):
+            weights = (("gate_up_proj", "quantized_gate_up"), ("down_proj", "quantized_down"))
         elif isinstance(
             module, ColumnParallelLinear | MergedColumnParallelLinear | RowParallelLinear | ArenoGroupedLinear
         ):

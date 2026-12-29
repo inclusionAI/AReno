@@ -190,3 +190,59 @@ def test_gpt_oss_native_experts_match_decode_and_differentiate_all_routes():
     reference = torch.autograd.grad(experts(states, ids, weights), params, grad)
     for got, expected in zip(actual, reference, strict=True):
         torch.testing.assert_close(got.float(), expected.float(), atol=0.05, rtol=0.03)
+
+
+@pytest.mark.parametrize("qlora", [False, True])
+def test_gpt_oss_expert_adapters_cuda(qlora):
+    from areno.adapters import LoraConfig, initialize_lora
+    from areno.adapters.qlora import initialize_qlora
+
+    torch.manual_seed(31)
+    config = GptOssAdapter().config_from_hf(
+        {**tiny_config(), "torch_dtype": "bfloat16", "intermediate_size": 64, "num_hidden_layers": 1}
+    )
+    model = GptOssAdapter().build(config).cuda()
+    for parameter in model.parameters():
+        torch.nn.init.normal_(parameter, std=0.1)
+    targets = ("gate_proj", "up_proj", "down_proj")
+    registry = initialize_lora(model, LoraConfig(target_modules=targets, qlora=qlora), seed=17)
+    if qlora:
+        initialize_qlora(model)
+    experts = model.layers[0].mlp.experts
+    for slot in experts.lora_slots.values():
+        torch.nn.init.normal_(slot.lora_B, std=0.12)
+    x = torch.randn(9, config.hidden_size, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+    scores, ids = torch.randn(9, 4, device="cuda").topk(2)
+    weights = scores.softmax(-1).bfloat16()
+    actual = experts(x, ids, weights)
+    with torch.no_grad():
+        decoded = torch.cat(
+            [experts(a, b, c) for a, b, c in zip(x.split(1), ids.split(1), weights.split(1), strict=True)]
+        )
+    torch.testing.assert_close(actual, decoded, rtol=0, atol=0)
+
+    # Independent dense per-route reference, including gate/up order and bias placement.
+    def project(values, matrices):
+        return torch.matmul(matrices[ids], values.unsqueeze(-1)).squeeze(-1)
+
+    def delta(values, name):
+        slot = experts.lora_slots[name]
+        return project(project(values, slot.lora_A), slot.lora_B) * slot.scale
+
+    w1 = experts.quantized_gate_up.dequantize() if qlora else experts.gate_up_proj
+    w2 = experts.quantized_down.dequantize() if qlora else experts.down_proj
+    routed = x[:, None, :].expand(-1, 2, -1)
+    first = project(routed, w1) + experts.gate_up_proj_bias[ids]
+    gate = (first[..., ::2] + delta(routed, "gate_proj")).float().clamp(max=7)
+    up = (first[..., 1::2] + delta(routed, "up_proj")).float().clamp(-7, 7)
+    hidden = ((up + 1) * gate * torch.sigmoid(gate * 1.702)).bfloat16()
+    down = project(hidden, w2) + experts.down_proj_bias[ids] + delta(hidden, "down_proj")
+    expected = (down * weights[..., None]).sum(1)
+    torch.testing.assert_close(actual, expected, atol=0.005, rtol=0.01)
+    params = (x, *registry.parameters())
+    grad = torch.randn_like(actual)
+    grads = torch.autograd.grad(actual, params, grad)
+    reference = torch.autograd.grad(expected, params, grad)
+    for got, wanted in zip(grads, reference, strict=True):
+        assert torch.isfinite(got).all() and got.count_nonzero() > 0
+        torch.testing.assert_close(got.float(), wanted.float(), atol=0.02, rtol=0.03)
