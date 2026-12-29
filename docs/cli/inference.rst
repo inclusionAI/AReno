@@ -381,8 +381,12 @@ For supervised text, submit one to 64 prompt/response pairs to ``POST /train``.
 
    {"algo":"sft","examples":[{"prompt":"What is 3 + 4?","response":"7"}],"mini_bs":1,"save":true}
 
-For GRPO or GSPO, call ``POST /train/rollout`` first. Each prompt is a text
-generation prompt. This samples 2 to 16 completions and keeps token IDs
+An SFT example can replace ``prompt`` with OpenAI ``messages`` and optional
+function ``tools``. Provide the verified assistant ``response`` as text in
+the model's native format. Earlier messages are masked as context.
+
+For GRPO or GSPO, call ``POST /train/rollout`` first.
+This samples 2 to 16 completions and keeps token IDs
 and behavior log probabilities on the server.
 
 .. code-block:: json
@@ -403,6 +407,71 @@ with identical scores is skipped. An entirely flat block returns HTTP 422.
 Both modes default to ``mini_bs=1`` and ``save=false``. Saved checkpoints
 use unique paths under the server's ``ARENO_TRAIN_DIR``. A
 ``checkpoint_error`` means the in-memory update succeeded but saving failed.
+
+Agentic rollouts
+~~~~~~~~~~~~~~~~
+
+For a tool task, start a group with ``POST /train/rollout`` using chat
+``messages``, optional function ``tools`` and ``tool_choice``. The model must
+have a chat template. This path accepts text messages and tool calls.
+
+.. code-block:: json
+
+   {
+     "messages": [{"role": "user", "content": "Look up the result of game 7."}],
+     "tools": [{"type": "function", "function": {
+       "name": "lookup", "parameters": {"type": "object",
+       "properties": {"id": {"type": "integer"}}, "required": ["id"]}
+     }}],
+     "tool_choice": "required", "n": 2
+   }
+
+To inspect one inference response in an RSI session, put a chat request
+on the first line of a JSONL file. Include the function definitions in
+the top-level ``tools`` array. Naming a tool in a prompt alone does not
+expose it to the model.
+
+.. code-block:: bash
+
+   python3 "$ARENO_EVAL_SCRIPT" --infer cases.jsonl
+
+The helper sends just that case to ``POST /v1/chat/completions`` and
+returns ``tools_sent`` and the full ``choice``. Inspect
+``choice.message.tool_calls`` even when ``content`` is null. This does
+not create a rollout group or record an evaluation.
+
+For training, ``POST /train/rollout`` returns ``group_id``, ``version`` and OpenAI-style ``choices``.
+Each choice contains its original ``index``, a one-based ``turn`` and a
+``message``. For single-action tasks such as Bash Game, score the returned
+tool calls and submit the group as above.
+
+For another turn, execute the allowed tools in the caller's environment.
+Post only the new observations to ``/train/rollout`` with the choice's
+``group_id``, ``index`` and latest ``turn``. Replace the placeholder IDs
+with those returned by the server. Match every tool call in order.
+After a text reply, supply user feedback as a ``user`` message.
+
+.. code-block:: json
+
+   {"group_id":"returned-id","index":0,"turn":1,
+    "messages":[{"role":"tool","tool_call_id":"returned-call-id","content":"Draw"}]}
+
+The server retains the conversation and tools for that choice and returns
+one new choice with an incremented ``turn``. A stale turn returns HTTP 409.
+When finished, submit one reward per trajectory to ``POST /train`` in
+original choice order. Include the final turn counts for multi-turn groups.
+
+.. code-block:: json
+
+   {"algo":"gspo","groups":[{"group_id":"returned-id","turn_counts":[2,1],"rewards":[1,0]}]}
+
+Each model call contributes a separate row with its sampled tokens,
+behavior log probabilities and original context. Previous messages and
+tool observations are masked. Turns share one trajectory advantage.
+``mini_bs`` counts whole trajectories and ``rows`` counts model calls.
+
+Saving the current weights
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 To save the current weights after evaluation or retry a failed checkpoint,
 send ``POST /save`` with an empty body or ``{}``. To save only the version you
@@ -485,14 +554,13 @@ The launcher loads ``scripts/rsi-goal.mjs`` from the selected AReno checkout,
 including in offline mode. No extra Pi package is needed. Use ``--no-goal``
 to disable automatic checks and continuations.
 
-Pi records the criteria once with the ``rsi_goal`` tool. If the user asks
-for a minimum held-out score, Pi records it on a scale from 0 to 1.
-For training, the extension checks the evaluation history against the
-live server, checks the evaluated version and checkpoint, and compares the
-score with any recorded minimum. If evidence is missing, Pi gets another
-turn. A repeated check without progress, a blocker or an interruption
-pauses automatic continuation. Pi handles qualitative criteria and any
-budget in the prompt.
+Pi records the criteria once with the ``rsi_goal`` tool. For a training
+goal, the extension verifies that the live version advanced. If the user
+requests a minimum score, it checks the latest measurement of the current
+version in the judge's units. No intermediate measurements are required.
+If evidence is missing, Pi gets another turn. A repeated check without
+progress, a blocker or an interruption pauses automatic continuation.
+Pi handles qualitative criteria and any budget in the prompt.
 
 In the terminal, use ``/goal`` to inspect the current goal, ``/goal pause``
 to pause automatic continuation, ``/goal resume`` to resume in the same
@@ -535,17 +603,19 @@ messages in order. Wait for the training result before sending the second.
 
    /skill:areno-serve-save Save the updated checkpoint.
 
-For training, Pi first uses ``areno-rsi-dataset-prepare`` to create
-``train.jsonl`` and ``eval.jsonl`` in the session work directory. Pi runs
-``areno-serve-eval`` before training. The RSI training helper repeats it
-after each update. If scores fall short, Pi can extend ``train.jsonl``
-with new cases for weak categories while keeping ``eval.jsonl`` fixed.
+The skills can run independently in any order. Provide your own cases or
+use ``areno-rsi-dataset-prepare`` to write training data, evaluation data
+or both. The helper's ``init`` action replaces the supplied splits and
+``extend`` appends to them. The default files are ``train.jsonl`` and
+``eval.jsonl``.
 
-Use ``/skill:areno-serve-eval`` to request an evaluation directly.
-For exact match, each held-out case needs a ``prompt`` and an ``expected``
-string. A custom Python judge can score other tasks. See
-``eval-results.jsonl`` in the run directory for individual scores,
-category averages and changes from baseline.
+Training sends one block to the live server. For self-improvement, Pi
+calls ``areno-serve-eval`` separately before training and after updates.
+Use ``/skill:areno-serve-eval`` to request an evaluation at any time.
+For exact match, each case needs a ``prompt`` and an ``expected`` string.
+A custom Python judge can score other tasks. Each call scores the supplied
+cases afresh. The launcher records individual scores and category averages
+in ``eval-results.jsonl``. Compare results from the same cases and judge.
 
 The save command writes a separate copy of the trained LoRA adapter.
 Use ``/skill:areno-debug-runtime`` to investigate a failure.

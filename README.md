@@ -33,12 +33,12 @@ Run [`areno-rsi`](areno-rsi) from any directory in Bash or Zsh. It serves your c
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/inclusionAI/AReno/main/areno-rsi) \
   --ckpt Qwen/Qwen3.5-9B \
-  --prompt 'Train yourself on high-precision floating-point division, then save your checkpoint.'
+  --prompt 'Train yourself to play Bash Game (take-away stones).'
 ```
 
-Pi first uses [areno-rsi-dataset-prepare](.agents/skills/areno-rsi-dataset-prepare/SKILL.md) to prepare training data and a fixed held-out set. [areno-serve-eval](.agents/skills/areno-serve-eval/SKILL.md) scores the live model before training and after each update. If scores fall short, Pi can add training examples for weak categories.
+The skills work independently. Pi can use existing data or [prepare new cases](.agents/skills/areno-rsi-dataset-prepare/SKILL.md). For self-improvement, Pi calls [areno-serve-eval](.agents/skills/areno-serve-eval/SKILL.md) before training and after updates to measure progress and identify weak areas.
 
-Goal mode is on by default. The bundled [Pi extension](scripts/rsi-goal.mjs) checks the live version, held-out results and saved adapter before accepting a training goal. Use `/goal` to inspect progress, `--no-goal` for a regular session or `--print` to exit after the run. See [RSI in Concepts](https://asystem-ai.io/docs/areno/concepts/rsi.html) ([source](docs/concepts/rsi.rst)).
+Goal mode is on by default. The bundled [Pi extension](scripts/rsi-goal.mjs) checks the live version for training goals and the measured score for an explicit target. Use `/goal` to inspect progress, `--no-goal` for a regular session or `--print` to exit after the run. See [RSI in Concepts](https://asystem-ai.io/docs/areno/concepts/rsi.html) ([source](docs/concepts/rsi.rst)).
 
 ## Agent skills
 

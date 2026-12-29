@@ -9,17 +9,20 @@ import os
 import secrets
 from collections import OrderedDict
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import Body, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from areno.api import MLX, BackendType, CudaConfig, MlxConfig, SamplingParams, Trainer, TrainSequence
+from areno.api import MLX, BackendType, CudaConfig, MlxConfig, RolloutSequence, SamplingParams, Trainer, TrainSequence
 from areno.api.advantages import compute_batch_group_advantages
+from areno.api.agentic import _tool_call_loss_mask
 from areno.api.algorithms import get_algorithm
-from areno.api.data_utils import prompt_response_to_tokens_and_mask
+from areno.api.data_utils import response_to_tokens_and_mask
+from areno.api.openai_chat import build_chat_completion_response, messages_to_prompt_tokens
 from areno.api.tokenizer import encode_generation_prompt
 
 logger = logging.getLogger(__name__)
@@ -65,15 +68,58 @@ class Example(Payload):
     response: str = Field(min_length=1, max_length=131072)
 
 
+class Message(Payload):
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str | None = None
+    tool_calls: list[dict] | None = None
+    tool_call_id: str | None = None
+    name: str | None = None
+
+    @model_validator(mode="after")
+    def validate_message(self):
+        if self.content is None and not self.tool_calls:
+            raise ValueError("a message needs content or assistant tool calls")
+        if self.tool_calls and self.role != "assistant":
+            raise ValueError("only assistant messages can contain tool calls")
+        if self.role == "tool" and not self.tool_call_id:
+            raise ValueError("a tool result needs tool_call_id")
+        return self
+
+
+class ChatContext(Payload):
+    messages: list[Message] = Field(min_length=1)
+    tools: list[dict] | None = None
+
+
+class ChatExample(ChatContext):
+    response: str = Field(min_length=1, max_length=131072)
+
+
 class SampleRequest(Payload):
     prompt: str = Field(min_length=1, max_length=131072)
     n: int = Field(default=4, ge=2, le=16)
     max_tokens: int = Field(default=512, ge=1, le=16384)
 
 
+class AgentSample(ChatContext):
+    n: int = Field(default=4, ge=2, le=16)
+    max_tokens: int = Field(default=512, ge=1, le=16384)
+    tool_choice: str | dict | None = None
+
+
+class AgentStep(Payload):
+    group_id: str = Field(min_length=1, max_length=64)
+    index: int = Field(ge=0)
+    turn: int = Field(ge=1)
+    messages: list[Message] = Field(min_length=1)
+    max_tokens: int = Field(default=512, ge=1, le=16384)
+    tool_choice: str | dict | None = None
+
+
 class ScoredGroup(Payload):
     group_id: str = Field(min_length=1, max_length=64)
     rewards: list[Annotated[float, Field(ge=-1e6, le=1e6)]] = Field(min_length=2, max_length=16)
+    turn_counts: list[Annotated[int, Field(ge=1)]] | None = Field(default=None, max_length=16)
 
 
 class SaveRequest(Payload):
@@ -87,12 +133,40 @@ class Block(Payload):
 
 class SupervisedBlock(Block):
     algo: Literal["sft"]
-    examples: list[Example] = Field(min_length=1, max_length=64)
+    examples: list[Example | ChatExample] = Field(min_length=1, max_length=64)
 
 
 class PolicyBlock(Block):
     algo: Literal["grpo", "gspo"]
     groups: list[ScoredGroup] = Field(min_length=1, max_length=16)
+
+
+@dataclass(slots=True)
+class Turn:
+    prompt: list[int]
+    sequence: RolloutSequence
+    has_tool_calls: bool = False
+
+
+@dataclass(slots=True)
+class Trajectory:
+    # Each model call has its own exact causal context. Only the reward is shared.
+    turns: list[Turn]
+    messages: list[dict] | None = None
+    tools: list[dict] | None = None
+
+
+def chat_prompt(tokenizer, messages: list[dict], tools: list[dict] | None) -> list[int]:
+    if not getattr(tokenizer, "chat_template", None):
+        raise HTTPException(422, "agentic training requires a chat template")
+    for tool in tools or []:
+        fn = tool.get("function")
+        if not isinstance(fn, dict) or not isinstance(fn.get("name"), str) or not fn["name"]:
+            raise HTTPException(422, "expected OpenAI function tools")
+    try:
+        return messages_to_prompt_tokens(tokenizer, messages, tools=tools)
+    except Exception as exc:  # Tokenizer templates raise model-specific rendering errors.
+        raise HTTPException(422, "cannot render agent messages with the model chat template") from exc
 
 
 class Training:
@@ -101,7 +175,7 @@ class Training:
     def __init__(self, state, trainer: Trainer):
         self.state = state
         self.trainer = trainer
-        self.groups = OrderedDict()
+        self.groups: OrderedDict[str, list[Trajectory]] = OrderedDict()
         self.version = 0
         self.directory = os.environ.get("ARENO_TRAIN_DIR")
         self.limit = int(os.environ.get("ARENO_TRAIN_MAX_UPDATES", "0"))
@@ -110,33 +184,108 @@ class Training:
         if self.limit < 0 or (self.autosave and not self.directory):
             raise ValueError("expected nonnegative ARENO_TRAIN_MAX_UPDATES and a checkpoint directory for autosave")
 
-    async def sample(self, request: SampleRequest):
-        prompt = encode_generation_prompt(self.state.tokenizer, request.prompt)
-        if not prompt or len(prompt) + request.max_tokens > self.state.max_model_len:
+    def group(self, key: str) -> list[Trajectory]:
+        if key not in self.groups:
+            raise HTTPException(409, "unknown, evicted or stale group_id; sample again")
+        return self.groups[key]
+
+    def continuation(self, request: AgentStep) -> Trajectory:
+        group = self.group(request.group_id)
+        if request.index >= len(group) or group[request.index].messages is None:
+            raise HTTPException(422, "expected a chat trajectory at this index")
+        trajectory = group[request.index]
+        if request.turn != len(trajectory.turns):
+            raise HTTPException(409, "trajectory already advanced or turn is stale")
+        return trajectory
+
+    async def _generate(self, prompt: list[int], n: int, max_tokens: int) -> list[RolloutSequence]:
+        if not prompt or len(prompt) + max_tokens > self.state.max_model_len:
             raise HTTPException(422, "empty prompt or context limit exceeded")
-        params = SamplingParams(max_new_tokens=request.max_tokens, stop_token_ids=list(self.state.stop_token_ids))
-        (result,) = await self.trainer.rollout_token_batch_async([prompt], n_samples=request.n, sampling_params=params)
+        params = SamplingParams(max_new_tokens=max_tokens, stop_token_ids=list(self.state.stop_token_ids))
+        (result,) = await self.trainer.rollout_token_batch_async([prompt], n_samples=n, sampling_params=params)
         seqs = result.sequences
-        if len(seqs) != request.n or any(
+        if len(seqs) != n or any(
             not s.resp_tokens
             or len(s.resp_tokens) != len(s.resp_logprobs)
             or not all(map(math.isfinite, s.resp_logprobs))
             for s in seqs
         ):
             raise HTTPException(502, "incomplete rollout or invalid behavior logprobs")
-        texts = [self.state.tokenizer.decode(s.resp_tokens, skip_special_tokens=True) for s in seqs]
+
+        return seqs
+
+    async def sample(self, request: SampleRequest | AgentSample | AgentStep):
+        tokenizer = self.state.tokenizer
+        if isinstance(request, SampleRequest):
+            prompt = encode_generation_prompt(tokenizer, request.prompt)
+            seqs = await self._generate(prompt, request.n, request.max_tokens)
+            texts = [tokenizer.decode(s.resp_tokens, skip_special_tokens=True) for s in seqs]
+            return self._store([Trajectory([Turn(prompt, seq)]) for seq in seqs], completions=texts)
+
+        messages = [message.model_dump(exclude_none=True) for message in request.messages]
+        if isinstance(request, AgentStep):
+            previous = self.continuation(request)
+            calls = previous.messages[-1].get("tool_calls", [])
+            if calls:
+                expected = [call["id"] for call in calls]
+                if (
+                    any(m.role != "tool" for m in request.messages)
+                    or [m.tool_call_id for m in request.messages] != expected
+                ):
+                    raise HTTPException(422, "supply one tool result per call in order with matching tool_call_id")
+            elif any(m.role != "user" for m in request.messages):
+                raise HTTPException(422, "expected user feedback after an assistant text reply")
+            messages = previous.messages + messages
+            tools = previous.tools
+            n = 1
+        else:
+            tools = request.tools
+            n = request.n
+        prompt = chat_prompt(tokenizer, messages, tools)
+        seqs = await self._generate(prompt, n, request.max_tokens)
+        choices = build_chat_completion_response(
+            tokenizer=tokenizer,
+            model=self.state.model_path,
+            prompt_tokens=len(prompt),
+            response_ids=[s.resp_tokens for s in seqs],
+            finish_reasons=["length" if len(s.resp_tokens) >= request.max_tokens else "stop" for s in seqs],
+            tools=tools,
+            tool_choice=request.tool_choice,
+            tool_call_parser=self.state.tool_call_parser,
+        )["choices"]
+        if isinstance(request, AgentStep):
+            # A concurrent step or cache eviction may have won during generation.
+            group = [self.continuation(request)]
+            choices[0]["index"] = request.index
+        else:
+            group = [Trajectory([], tools=tools) for _ in seqs]
+        for trajectory, choice, seq in zip(group, choices, seqs, strict=True):
+            message = choice["message"]
+            trajectory.turns.append(Turn(prompt, seq, bool(message.get("tool_calls"))))
+            trajectory.messages = [*messages, message]
+            choice["turn"] = len(trajectory.turns)
+        if isinstance(request, AgentStep):
+            return {"group_id": request.group_id, "version": self.version, "choices": choices}
+        return self._store(group, choices=choices)
+
+    def _store(self, group: list[Trajectory], **output) -> dict:
         key = uuid4().hex
-        self.groups[key] = (prompt, seqs)
+        self.groups[key] = group
         if len(self.groups) > 16:
             self.groups.popitem(last=False)
-        return {"group_id": key, "version": self.version, "completions": texts}
+        return {"group_id": key, "version": self.version, **output}
 
     def rows(self, block: SupervisedBlock | PolicyBlock) -> list[TrainSequence]:
         eos = self.state.eos_token_id
         rows = []
         if isinstance(block, SupervisedBlock):
             for ex in block.examples:
-                tokens, mask = prompt_response_to_tokens_and_mask(ex.prompt, ex.response, self.state.tokenizer, eos)
+                tokenizer = self.state.tokenizer
+                if isinstance(ex, ChatExample):
+                    prompt = chat_prompt(tokenizer, [m.model_dump(exclude_none=True) for m in ex.messages], ex.tools)
+                else:
+                    prompt = encode_generation_prompt(tokenizer, ex.prompt)
+                tokens, mask = response_to_tokens_and_mask(prompt, ex.response, tokenizer, eos)
                 if len(tokens) > self.state.max_model_len or not any(mask) or all(mask):
                     raise HTTPException(422, "invalid prompt/target or context limit exceeded")
                 rows.append(TrainSequence(tokens=tokens, prompt_mask=mask, eos_token_id=eos or 0))
@@ -145,29 +294,42 @@ class Training:
         if len({g.group_id for g in block.groups}) != len(block.groups):
             raise HTTPException(422, "duplicate group_id")
         for group in block.groups:
-            if group.group_id not in self.groups:
-                raise HTTPException(409, "unknown, evicted or stale group_id; sample again")
-            prompt, seqs = self.groups[group.group_id]
-            if len(seqs) != len(group.rewards):
-                raise HTTPException(422, "supply one reward per completion, in order")
+            trajectories = self.group(group.group_id)
+            if len(trajectories) != len(group.rewards):
+                raise HTTPException(422, "supply one reward per trajectory, in order")
+            counts = [len(t.turns) for t in trajectories]
+            if group.turn_counts is None and max(counts) > 1:
+                raise HTTPException(422, "include turn_counts for multi-turn groups")
+            if group.turn_counts is not None and group.turn_counts != counts:
+                raise HTTPException(409, "trajectory lengths changed; check the scored turns")
             if max(group.rewards) == min(group.rewards):
                 continue
             # Center before the float32 group reduction to avoid cancellation for large offsets.
             minimum = min(group.rewards)
             centered = [r - minimum for r in group.rewards]
-            advantages = compute_batch_group_advantages(centered, [len(seqs)])
-            for seq, reward, advantage in zip(seqs, group.rewards, advantages, strict=True):
-                rows.append(
-                    TrainSequence(
-                        tokens=prompt + seq.resp_tokens,
-                        prompt_len=len(prompt),
-                        scalar_advantage=advantage,
-                        logprobs=[0.0] * len(prompt) + seq.resp_logprobs,
-                        reward=reward,
-                        eos_token_id=eos or 0,
-                        routed_experts=seq.routed_experts,
+            advantages = compute_batch_group_advantages(centered, [len(trajectories)])
+            for trajectory, reward, advantage in zip(trajectories, group.rewards, advantages, strict=True):
+                trajectory_id = len(rows) if trajectory.messages is not None else None
+                for turn in trajectory.turns:
+                    prompt, seq = turn.prompt, turn.sequence
+                    mask = []
+                    if turn.has_tool_calls:
+                        response_mask = _tool_call_loss_mask(self.state.tokenizer, seq.resp_tokens)
+                        if not all(response_mask):
+                            mask = [False] * len(prompt) + response_mask
+                    rows.append(
+                        TrainSequence(
+                            tokens=prompt + seq.resp_tokens,
+                            prompt_len=len(prompt),
+                            loss_mask=mask,
+                            trajectory_id=trajectory_id,
+                            scalar_advantage=advantage,
+                            logprobs=[0.0] * len(prompt) + seq.resp_logprobs,
+                            reward=reward,
+                            eos_token_id=eos or 0,
+                            routed_experts=seq.routed_experts,
+                        )
                     )
-                )
         if not rows:
             raise HTTPException(422, "all groups have constant rewards; no learning signal")
         return rows
@@ -266,7 +428,7 @@ def install_training(app, state, trainer, token):
             }
 
     @app.post("/train/rollout", dependencies=[Depends(authenticate)])
-    async def sample(request: SampleRequest):
+    async def sample(request: SampleRequest | AgentSample | AgentStep):
         task = await state.admit(training.sample, request)
         return await asyncio.shield(task)
 

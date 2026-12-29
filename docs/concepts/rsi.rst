@@ -25,23 +25,25 @@ See :ref:`rsi-launcher` for setup and usage.
 Feedback and evaluation
 -----------------------
 
-For training requests, Pi starts with ``areno-rsi-dataset-prepare``. It
-chooses the amount and mix of data based on the task, coverage and budget.
-It keeps related cases together when splitting the data into a training
-set and a fixed held-out set.
+The RSI skills are stateless. Pi decides which ones to call and in what
+order. Each call uses its inputs and, for server operations, the current
+live model. The model weights, rollout groups and checkpoints belong to
+the server. The skills need no history of earlier calls.
 
-Pi runs ``areno-serve-eval`` to establish a baseline. The skill sends each
-held-out prompt to the live model in a fresh conversation, scores the
-response and checks that the model version stayed fixed during evaluation.
-The RSI training helper checks for a baseline and repeats the evaluation
-after each successful update. Direct requests to ``POST /train`` bypass
-these checks.
+Pi can use existing data or call ``areno-rsi-dataset-prepare`` to write or
+append training cases, evaluation cases or both. Pi chooses the amount
+and mix based on the task, coverage and budget.
 
-Pi compares overall and per-category scores with the baseline and previous
-version. If results fall short, Pi can generate fresh training cases for
-weak categories. The held-out set and judge stay fixed across updates.
-If evaluation fails, Pi should pause training and retry evaluation alone.
-At exit, the launcher reports scores and flags missing evaluations.
+For self-improvement, Pi normally calls ``areno-serve-eval`` before training
+and again after each update. Each invocation sends the prompts to the live
+model in fresh conversations and checks that the version stayed fixed.
+The measured v0 score is the pre-training baseline, even if it is zero.
+Pi can repeat an evaluation at any version or change the cases or judge.
+
+Pi compares results from matching cases and judges. It can use category
+scores to identify weak areas and generate more training data. Keeping
+held-out cases and related variants out of training makes these
+comparisons more informative.
 
 The ``areno-serve-train`` skill submits feedback to ``POST /train`` in two forms.
 
@@ -50,6 +52,12 @@ The ``areno-serve-train`` skill submits feedback to ``POST /train`` in two forms
   Pi scores each group and submits its ID and rewards in the original order.
   Skip groups with missing scores or identical rewards.
 
+For agentic tasks, Pi can sample tool calls, execute them in the task
+environment and return observations to the same trajectory. It gives
+each trajectory one reward. The model learns from its own actions while
+conditioning on earlier turns and tool results. See
+:ref:`rsi-blocking-updates` for the request format.
+
 What happens during an update
 -----------------------------
 
@@ -57,8 +65,9 @@ What happens during an update
    generations finish and queues later requests.
 2. AReno runs one optimizer step, saves the adapter and resumes inference.
    The request returns the new model version and training metrics.
-3. Pi evaluates the updated model. For another round of scored training,
-   Pi samples fresh groups because prior group IDs expire when training starts.
+3. Pi can evaluate the updated model in a separate call. For another round
+   of scored training, Pi samples fresh groups because prior group IDs
+   expire when training starts.
 
 Saving and recovery
 -------------------

@@ -1,4 +1,4 @@
 interface:
   display_name: "AReno Serve Evaluation"
-  short_description: "Evaluate the live AReno model before and after updates"
-  default_prompt: "Use $areno-serve-eval to evaluate the current AReno model on held-out cases and compare its score with the baseline."
+  short_description: "Evaluate the live AReno model on supplied cases"
+  default_prompt: "Use $areno-serve-eval to evaluate the current AReno model on the supplied cases and report its score."
