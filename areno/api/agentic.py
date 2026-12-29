@@ -37,7 +37,7 @@ from areno.api.openai_chat import (
     normalize_messages,
 )
 from areno.api.rewards import RewardEvent, RewardRecord
-from areno.api.tokenizer import apply_chat_template_with_options
+from areno.api.tokenizer import apply_chat_template_with_options, has_chat_template
 from areno.api.tool_call_parser import get_tool_call_parser, infer_tool_call_parser_name
 
 if TYPE_CHECKING:
@@ -910,7 +910,7 @@ def _render_messages_for_display(tokenizer, messages: list[dict[str, Any]]) -> s
     messages = _normalize_messages(messages)
     if _messages_have_multimodal(messages):
         return _messages_to_text(messages)
-    if getattr(tokenizer, "chat_template", None):
+    if has_chat_template(tokenizer):
         try:
             rendered = apply_chat_template_with_options(
                 tokenizer,

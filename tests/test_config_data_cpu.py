@@ -522,7 +522,7 @@ class ConfigAndDataTest(unittest.TestCase):
             patch("areno.engine.config.torch.cuda.is_available", return_value=True),
             patch("areno.engine.config.torch.cuda.device_count", return_value=1),
             patch("areno.engine.config.torch.cuda.get_device_capability", return_value=(8, 0)),
-            self.assertWarnsRegex(RuntimeWarning, "not installed.*attn_backend='native'"),
+            pytest.warns(RuntimeWarning, match="not installed.*attn_backend='native'"),
         ):
             cfg = EngineConfig(model=model, tp_size=1, devices=[0], runtime=runtime)
         self.assertEqual(cfg.runtime.attn_backend, "native")

@@ -23,7 +23,7 @@ from areno.api.agentic import _tool_call_loss_mask
 from areno.api.algorithms import get_algorithm
 from areno.api.data_utils import response_to_tokens_and_mask
 from areno.api.openai_chat import build_chat_completion_response, messages_to_prompt_tokens
-from areno.api.tokenizer import encode_generation_prompt
+from areno.api.tokenizer import encode_generation_prompt, has_chat_template
 
 logger = logging.getLogger(__name__)
 
@@ -157,7 +157,7 @@ class Trajectory:
 
 
 def chat_prompt(tokenizer, messages: list[dict], tools: list[dict] | None) -> list[int]:
-    if not getattr(tokenizer, "chat_template", None):
+    if not has_chat_template(tokenizer):
         raise HTTPException(422, "agentic training requires a chat template")
     for tool in tools or []:
         fn = tool.get("function")
