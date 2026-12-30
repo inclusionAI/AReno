@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 import torch
 import torch.nn.functional as F
@@ -73,6 +75,161 @@ def test_chunked_prefill_reads_cached_prefix_in_mixed_batch(backend, window_left
     _assert_close(actual, expected)
     torch.testing.assert_close(k_cache, expected_k, atol=0, rtol=0)
     torch.testing.assert_close(v_cache, expected_v, atol=0, rtol=0)
+
+
+def _run_fp16_cached_prefix_case(
+    *,
+    prefixes: list[int],
+    chunk_lens: list[int],
+    block_size: int = 256,
+    q_heads: int = 16,
+    kv_heads: int = 8,
+    head_dim: int = 128,
+    window_left: int | None = None,
+    softmax_scale: float | None = None,
+    fixed_native_tiles: bool = False,
+    seed: int = 735,
+) -> None:
+    from areno.accel.kernels import native_attention
+    from areno.engine.layers.attention_backend import infer
+    from areno.engine.runtime.metadata import InferMeta
+
+    torch.manual_seed(seed)
+    device = torch.device("cuda")
+    dtype = torch.float16
+    rows = len(prefixes)
+    max_total = max(p + n for p, n in zip(prefixes, chunk_lens, strict=True))
+    blocks_per_row = (max_total + block_size - 1) // block_size
+    num_blocks = rows * blocks_per_row
+    perm = torch.randperm(num_blocks, device=device, dtype=torch.int32)
+    block_table = perm.view(rows, blocks_per_row)
+
+    total_tokens = sum(chunk_lens)
+    q = torch.randn(1, total_tokens, q_heads, head_dim, device=device, dtype=dtype)
+    k = torch.randn(1, total_tokens, kv_heads, head_dim, device=device, dtype=dtype)
+    v = torch.randn_like(k)
+    k_cache = torch.randn(num_blocks, block_size, kv_heads, head_dim, device=device, dtype=dtype)
+    v_cache = torch.randn_like(k_cache)
+
+    offsets = [0]
+    for n in chunk_lens:
+        offsets.append(offsets[-1] + n)
+    block_ids, block_offsets = [], []
+    expected_k, expected_v = k_cache.clone(), v_cache.clone()
+    for row, (start, end) in enumerate(zip(offsets[:-1], offsets[1:], strict=True)):
+        positions = torch.arange(prefixes[row], prefixes[row] + end - start, device=device)
+        ids = block_table[row, positions // block_size].long()
+        block_ids.append(ids)
+        block_offsets.append(positions % block_size)
+        expected_k[ids, positions % block_size] = k[0, start:end]
+        expected_v[ids, positions % block_size] = v[0, start:end]
+
+    meta = InferMeta(
+        mode="prefill",
+        cu_seqlens=torch.tensor(offsets, dtype=torch.int32, device=device),
+        max_seqlen=max(chunk_lens),
+        cache_seqlens=torch.tensor(prefixes, dtype=torch.int32, device=device),
+        block_table=block_table,
+        cache_block_ids=torch.cat(block_ids),
+        cache_block_offsets=torch.cat(block_offsets),
+    )
+    window_size = None if window_left is None else (window_left, 0)
+    scale = head_dim**-0.5 if softmax_scale is None else softmax_scale
+
+    # Run candidate path with route probes.
+    k_cache_cand, v_cache_cand = k_cache.clone(), v_cache.clone()
+    backend = infer.FlashAttnInferBackend("native", fixed_native_tiles=fixed_native_tiles)
+    on_t4 = torch.cuda.get_device_capability(device) == (7, 5)
+    expect_tiled = on_t4 and window_left is None
+    with (
+        patch.object(native_attention, "tiled_forward", wraps=native_attention.tiled_forward) as tiled_probe,
+        patch.object(infer, "_prefill_with_cached_prefix", wraps=infer._prefill_with_cached_prefix) as legacy_probe,
+    ):
+        actual = backend(
+            q,
+            k,
+            v,
+            k_cache_cand,
+            v_cache_cand,
+            meta,
+            window_size=window_size,
+            softmax_scale=softmax_scale,
+        )
+    assert tiled_probe.call_count == int(expect_tiled)
+    assert legacy_probe.call_count == int(not expect_tiled)
+    if expect_tiled:
+        assert tiled_probe.call_args.kwargs["fixed_tiles"] is fixed_native_tiles
+        assert tiled_probe.call_args.args[5] == pytest.approx(scale)
+    assert actual.dtype == torch.float16 and torch.isfinite(actual).all()
+    torch.testing.assert_close(k_cache_cand, expected_k, atol=0, rtol=0)
+    torch.testing.assert_close(v_cache_cand, expected_v, atol=0, rtol=0)
+
+    # Compare against legacy _native_decode expansion path on identical inputs and cache.
+    k_cache_legacy, v_cache_legacy = k_cache.clone(), v_cache.clone()
+    infer._store_prefill_cache(k[0], v[0], k_cache_legacy, v_cache_legacy, meta)
+    legacy_out = infer._prefill_with_cached_prefix(
+        q[0],
+        k[0],
+        v[0],
+        k_cache_legacy,
+        v_cache_legacy,
+        meta,
+        "native",
+        window_size or (-1, -1),
+        softmax_scale,
+    ).view_as(actual)
+    torch.testing.assert_close(actual.float(), legacy_out.float(), atol=1e-2, rtol=1e-2)
+
+    # Compare against independent FP32 SDPA reference.
+    expected = []
+    for row, (start, end) in enumerate(zip(offsets[:-1], offsets[1:], strict=True)):
+        positions = torch.arange(prefixes[row] + end - start, device=device)
+        ids = block_table[row, positions // block_size].long()
+        keys = _expand_kv_heads(expected_k[ids, positions % block_size], q_heads).transpose(0, 1).unsqueeze(0).float()
+        values = _expand_kv_heads(expected_v[ids, positions % block_size], q_heads).transpose(0, 1).unsqueeze(0).float()
+        expected.append(
+            _sdpa_reference(
+                q[0, start:end].transpose(0, 1).unsqueeze(0).float(),
+                keys,
+                values,
+                query_start=prefixes[row],
+                window_left=window_left,
+                softmax_scale=scale,
+            )
+        )
+    ref_fp32 = torch.cat([value.transpose(1, 2) for value in expected], dim=1)
+    torch.testing.assert_close(actual.float(), ref_fp32, atol=1e-2, rtol=1e-2)
+    ref_peak = ref_fp32.abs().max()
+    assert (actual.float() - ref_fp32).abs().max() < 1e-2 * ref_peak
+
+
+@pytest.mark.parametrize(
+    "softmax_scale,fixed_native_tiles",
+    [(None, False), (0.11, False), (None, True)],
+    ids=["default_scale", "custom_scale", "fixed_tiles"],
+)
+@torch.inference_mode()
+def test_fp16_cached_prefix_mixed_batch_matches_legacy_and_fp32(
+    softmax_scale: float | None, fixed_native_tiles: bool
+) -> None:
+    _run_fp16_cached_prefix_case(
+        prefixes=[270, 0, 510],
+        chunk_lens=[19, 11, 25],
+        softmax_scale=softmax_scale,
+        fixed_native_tiles=fixed_native_tiles,
+        seed=735,
+    )
+
+
+@pytest.mark.parametrize("window_left", [None, 17], ids=["full", "window17"])
+@torch.inference_mode()
+def test_fp16_cached_prefix_700_plus_333_and_window_fallback(window_left: int | None) -> None:
+    _run_fp16_cached_prefix_case(
+        prefixes=[700],
+        chunk_lens=[333],
+        window_left=window_left,
+        seed=736,
+    )
 
 
 def _tolerance(dtype: torch.dtype) -> tuple[float, float]:

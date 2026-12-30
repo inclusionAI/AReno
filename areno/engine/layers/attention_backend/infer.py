@@ -33,6 +33,37 @@ from areno.engine.layers.attention_backend.common import (
 )
 from areno.engine.runtime.metadata import InferMeta
 
+_FP16_TILED_PREFIX_HEAD_DIMS = (128,)
+
+
+def _supports_fp16_cached_prefix_tiled(
+    q: torch.Tensor,
+    k_cache: torch.Tensor,
+    meta: InferMeta,
+    window_size: tuple[int, int] | None,
+) -> bool:
+    """Gate native tiled cached-prefix prefill for tested FP16 T4 shapes without device sync."""
+    cu, prefix, table = meta.cu_seqlens, meta.cache_seqlens, meta.block_table
+    return (
+        q.dtype == torch.float16
+        and q.shape[-1] in _FP16_TILED_PREFIX_HEAD_DIMS
+        and meta.mode == "prefill"
+        and meta.max_seqlen is not None
+        and cu is not None
+        and prefix is not None
+        and table is not None
+        and cu.device == prefix.device == table.device == q.device
+        and cu.dtype == prefix.dtype == table.dtype == torch.int32
+        and cu.ndim == prefix.ndim == 1
+        and prefix.shape[0] > 0
+        and cu.shape[0] == prefix.shape[0] + 1
+        and table.shape[0] == prefix.shape[0]
+        and table.shape[1] > 0
+        and k_cache.shape[1] > 0
+        and (window_size is None or window_size == (-1, -1))
+        and torch.cuda.get_device_capability(q.device) == (7, 5)
+    )
+
 
 class FlashAttnInferBackend(nn.Module):
     """Inference attention backend for prefill and single-token decode.
@@ -72,15 +103,16 @@ class FlashAttnInferBackend(nn.Module):
         q_flat = q.reshape(-1, q.shape[-2], q.shape[-1])
         k_flat = k.reshape(-1, k.shape[-2], k.shape[-1])
         v_flat = v.reshape(-1, v.shape[-2], v.shape[-1])
-        if (
+        tiled_base = (
             self.attn_backend == "native"
             and q.is_cuda
-            and q.dtype == k.dtype == v.dtype == k_cache.dtype == v_cache.dtype == torch.bfloat16
+            and q.dtype == k.dtype == v.dtype == k_cache.dtype == v_cache.dtype
             and q.shape[-1] in TILED_HEAD_DIMS
             and q_flat.shape[0] == k_flat.shape[0] == v_flat.shape[0]
             and q.device == k.device == v.device == k_cache.device == v_cache.device
             and k_cache.ndim == v_cache.ndim == 4
             and k.shape[-1] == k_cache.shape[-1] == q.shape[-1]
+            and k_flat.shape[1] > 0
             and q_flat.shape[1] % k_flat.shape[1] == 0
             and k_flat.shape[1] == v_flat.shape[1] == k_cache.shape[2]
             and k_cache.shape[:-1] == v_cache.shape[:-1]
@@ -91,14 +123,18 @@ class FlashAttnInferBackend(nn.Module):
             and meta.block_table.device == q.device
             and meta.block_table.ndim == 2
             and not (torch.is_grad_enabled() and any(t.requires_grad for t in (q, k, v, k_cache, v_cache)))
-        ):
+        )
+        use_bf16_tiled = tiled_base and q.dtype == torch.bfloat16
+        use_fp16_cached_prefix = tiled_base and _supports_fp16_cached_prefix_tiled(q, k_cache, meta, window_size)
+        if use_bf16_tiled or use_fp16_cached_prefix:
             from areno.accel.kernels.native_attention import tiled_forward
 
             scale = q.shape[-1] ** -0.5 if softmax_scale is None else softmax_scale
             window = _window_left(window_size or (-1, -1))
             window = -1 if window is None else window
             if (
-                meta.mode == "prefill"
+                use_bf16_tiled
+                and meta.mode == "prefill"
                 and meta.cache_seqlens is None
                 and meta.cu_seqlens is not None
                 and meta.max_seqlen is not None
@@ -139,7 +175,8 @@ class FlashAttnInferBackend(nn.Module):
                     fixed_tiles=self.fixed_native_tiles,
                 ).view(*q.shape[:-1], v.shape[-1])
             if (
-                meta.mode == "decode"
+                use_bf16_tiled
+                and meta.mode == "decode"
                 and meta.tokens_per_seq == 1
                 and update_cache
                 and meta.cache_seqlens is not None
