@@ -1,0 +1,21 @@
+docs/concepts/native-lora.rst
+  s_a28dca5ed58e77::t_dacf2e677d9924 17,47-48,52-59
+tests/test_native_policy_logprobs_e2e.py
+  s_a28dca5ed58e77::t_7ba408e3a0cf5e 53-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "92caf400df77723c164d34c31825d6eb65acbc96",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,48 @@
+.agents/skills/areno-rsi-dataset-prepare/SKILL.md
+  h_8e00c54f303cea 1-33
+.agents/skills/areno-rsi-dataset-prepare/agents/openai.yaml
+  h_8e00c54f303cea 1-4
+.agents/skills/areno-rsi-dataset-prepare/scripts/prepare.py
+  h_8e00c54f303cea 1-85
+.agents/skills/areno-serve-eval/SKILL.md
+  h_8e00c54f303cea 10-11,14-15
+.agents/skills/areno-serve-eval/scripts/eval.py
+  h_8e00c54f303cea 20,42-43,61-62,90-93,97,108-109,117-120
+.agents/skills/areno-serve-train/SKILL.md
+  h_8e00c54f303cea 26-30,34
+.agents/skills/areno-serve-train/scripts/train.py
+  h_8e00c54f303cea 8,14-26,31,50-62,76,82-86
+README.md
+  h_8e00c54f303cea 31,36,39,41
+areno-rsi
+  h_8e00c54f303cea 8,11-12,15-17,22,32,34,40-41,50-52,55-61,69-70,74,79,148,152-153,166-167,170-171,184-185,237,248-251,258,261,264-278,295,313,345-347,366-371,376,382-391,394-412,420-421,425-426
+areno/cli/serve_train.py
+  h_8e00c54f303cea 34-37,47
+docs/cli/inference.rst
+  h_8e00c54f303cea 364-366,456-458,464,483-506,509-511,518-525,538-548
+docs/concepts/rsi.rst
+  h_8e00c54f303cea 18-21,28-31,33-37,40-45
+scripts/rsi-goal.mjs
+  h_8e00c54f303cea 1-197
+tests/rsi_goal.test.mjs
+  h_8e00c54f303cea 1-149
+tests/test_areno_rsi_cpu.py
+  h_8e00c54f303cea 15-21,36-37,41-83,91,95-96,167,203-206,216-217,226-227,239-245,254-256,287,293-294,297,313-329,352-355,368,371-374,377-378,381-382,387,403-406,409-439,441
+tests/test_rsi_dataset_cpu.py
+  h_8e00c54f303cea 1-136
+tests/test_serve_eval_skill_cpu.py
+  h_8e00c54f303cea 4,8,69-83,102-115
+tests/test_serve_train_cpu.py
+  h_8e00c54f303cea 273-320
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "028d5bd104d0ce713c5268a778e1f151e70958fc",
+  "prompts": {},
+  "humans": {
+    "h_8e00c54f303cea": {
+      "author": "Boris <coolhzb@gmail.com>"
+    }
+  }
+}

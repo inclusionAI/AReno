@@ -1,0 +1,49 @@
+areno/cli/serve_train.py
+  s_f272ea34a388d2::t_50151c02c6f8ce 26,218-222
+  s_f272ea34a388d2::t_f68945b2746701 217,223,227,294,433
+README.md
+  s_f272ea34a388d2::t_245f0cd0443fe6 35-36
+areno/api/tokenizer.py
+  s_f272ea34a388d2::t_922618d041913c 61-64
+areno-rsi
+  s_f272ea34a388d2::t_922618d041913c 18,34-35,40,150,423
+tests/test_serve_train_cpu.py
+  s_f272ea34a388d2::t_8b674761152020 191-192
+  s_f272ea34a388d2::t_18774e9847ed71 100,132-146,149-165,189-190
+  s_f272ea34a388d2::t_50151c02c6f8ce 170-171,184-188
+  s_f272ea34a388d2::t_f68945b2746701 147-148,166-169,172-183
+tests/test_qwen_chat_tools_cpu.py
+  s_f272ea34a388d2::t_f68945b2746701 38-54
+areno/cli/serve.py
+  s_f272ea34a388d2::t_f68945b2746701 180,556
+  s_f272ea34a388d2::t_922618d041913c 499-501,542-543
+tests/test_areno_rsi_cpu.py
+  s_f272ea34a388d2::t_db3307f6532f0b 24-25,42-52,224,271,307,428
+docs/cli/inference.rst
+  s_f272ea34a388d2::t_f68945b2746701 585-590
+  s_f272ea34a388d2::t_922618d041913c 581-584
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "426666dcd3cf042358cc1da8dc23be3fa74916e7",
+  "prompts": {},
+  "sessions": {
+    "s_f272ea34a388d2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a182-9f98-7870-b40f-96ef06eb2a23",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_18774e9847ed71": 137,
+    "t_245f0cd0443fe6": 141,
+    "t_50151c02c6f8ce": 140,
+    "t_922618d041913c": 137,
+    "t_db3307f6532f0b": 137,
+    "t_f68945b2746701": 137
+  }
+}

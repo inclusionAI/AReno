@@ -1,0 +1,27 @@
+areno/api/openai_chat.py
+  s_a28dca5ed58e77::t_c3681284b595b8 195,198-202
+tests/test_gpt_oss_tools_cpu.py
+  s_a28dca5ed58e77::t_c3681284b595b8 186-228
+  s_a28dca5ed58e77::t_f406c6b148b9e4 229-230
+areno/api/tool_call_parser.py
+  s_a28dca5ed58e77::t_c3681284b595b8 14,129-130,132,140-160
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "37eed8cfe1569e870142a560997bef2e97111894",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_c3681284b595b8": 17
+  }
+}

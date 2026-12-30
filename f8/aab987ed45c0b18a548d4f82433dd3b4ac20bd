@@ -1,0 +1,24 @@
+tests/test_qwen4_cuda.py
+  s_a28dca5ed58e77::t_b1cbef7bdefd0f 86-98
+tests/test_qwen4_cpu.py
+  s_a28dca5ed58e77::t_b1cbef7bdefd0f 158-168
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f8aab987ed45c0b18a548d4f82433dd3b4ac20bd",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_b1cbef7bdefd0f": 19
+  }
+}

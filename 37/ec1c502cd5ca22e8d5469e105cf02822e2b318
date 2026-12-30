@@ -1,0 +1,19 @@
+areno/engine/checkpoints/common.py
+  s_a28dca5ed58e77::t_348480aee7c2c9 51,726-728,731
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "37ec1c502cd5ca22e8d5469e105cf02822e2b318",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

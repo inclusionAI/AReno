@@ -1,0 +1,30 @@
+areno/api/backend/mlx/provider.py
+  s_c7bf7aa3c33eec::t_11127752f68d24 232-243
+areno/api/backend/mlx/quantization.py
+  s_c7bf7aa3c33eec::t_11127752f68d24 7,80-82
+tests/test_mlx_online_quantization_cpu.py
+  s_c7bf7aa3c33eec::t_29b1d775f3e90c 15,22-23
+  s_c7bf7aa3c33eec::t_7324696cffe95f 4,13-14,16-21,24-37
+  s_c7bf7aa3c33eec::t_4279d8b2d7a3ed 38-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "0d1e3cf6f3dfc9964f760790c5d94a2566d511c0",
+  "prompts": {},
+  "sessions": {
+    "s_c7bf7aa3c33eec": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b54f-3860-72f3-96b5-3a1b64dcee7c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_11127752f68d24": 12,
+    "t_29b1d775f3e90c": 12,
+    "t_7324696cffe95f": 12
+  }
+}

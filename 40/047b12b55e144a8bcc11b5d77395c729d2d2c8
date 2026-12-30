@@ -1,0 +1,50 @@
+areno/api/multimodal.py
+  s_4c24b27a14d396::t_caf05970672b1a 56,146-149,153-154
+  s_4c24b27a14d396::t_38ca2bac32645e 155-156
+tests/test_minicpmv47_multimodal_cpu.py
+  s_4c24b27a14d396::t_cb582bffc76894 6,8-47
+  s_4c24b27a14d396::t_ff9aab2cf9754f 1-5,7,48-51,53-87
+  s_4c24b27a14d396::t_2b475964760927 52
+areno/engine/runtime/train_step.py
+  s_4c24b27a14d396::t_082130e5a47866 352-353
+  s_4c24b27a14d396::t_ff9aab2cf9754f 354-356
+areno/export/architectures.py
+  s_4c24b27a14d396::t_a67e637c03101c 556,566
+  s_4c24b27a14d396::t_2b475964760927 557-565
+areno/models/minicpmv47/__init__.py
+  s_4c24b27a14d396::t_a67e637c03101c 1-5
+areno/models/minicpmv47/processing.py
+  s_4c24b27a14d396::t_cb582bffc76894 159
+  s_4c24b27a14d396::t_caf05970672b1a 32,115
+  s_4c24b27a14d396::t_2b475964760927 68
+  s_4c24b27a14d396::t_ca86a24a446b37 1-31,33-67,69-114,116-158,160-165
+areno/cli/serve.py
+  s_4c24b27a14d396::t_caf05970672b1a 817,819
+areno/models/minicpmv47/model.py
+  s_4c24b27a14d396::t_a67e637c03101c 1-14,19-28
+  s_4c24b27a14d396::t_2b475964760927 15-18
+areno/api/tool_call_parser.py
+  s_4c24b27a14d396::t_a67e637c03101c 594
+docs/models/supported.rst
+  s_4c24b27a14d396::t_caf05970672b1a 41-43
+areno/models/__init__.py
+  s_4c24b27a14d396::t_a67e637c03101c 70-76,101,111
+areno/models/minicpmv46/model.py
+  s_4c24b27a14d396::t_a67e637c03101c 418-419,926-933
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "40047b12b55e144a8bcc11b5d77395c729d2d2c8",
+  "prompts": {},
+  "sessions": {
+    "s_4c24b27a14d396": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22a4b-34fc-7b91-b779-52a2efb8d12b",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

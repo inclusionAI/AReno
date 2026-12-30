@@ -1,0 +1,21 @@
+tests/test_gpt_oss_cpu.py
+  s_a28dca5ed58e77::t_4738a48581d61d 126-157
+tests/test_gpt_oss_cuda.py
+  s_a28dca5ed58e77::t_a5b7fa2b412506 193-248
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "d12d5387e6d2bec29732ea9639c8c182db651127",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+tests/test_gpt_oss_tools_cpu.py
+  s_a28dca5ed58e77::t_da7cef65987987 119-175
+  s_a28dca5ed58e77::t_12208c65e3a62e 176-185
+areno/api/tool_call_parser.py
+  s_a28dca5ed58e77::t_fcde1570756080 152
+  s_a28dca5ed58e77::t_58107dc13963b4 151,259-290,311
+tests/test_agentic_cpu.py
+  s_a28dca5ed58e77::t_574e115ee5bf79 1218-1235
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "291b9902fb3468566c5da73ecba294a3560088bf",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_da7cef65987987": 6
+  }
+}

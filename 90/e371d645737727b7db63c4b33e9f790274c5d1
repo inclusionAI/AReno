@@ -1,0 +1,22 @@
+areno/models/qwen4/checkpoint.py
+  s_a28dca5ed58e77::t_badf8a5a5eb52c 92-99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "90e371d645737727b7db63c4b33e9f790274c5d1",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_badf8a5a5eb52c": 19
+  }
+}

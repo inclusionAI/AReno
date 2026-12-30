@@ -1,0 +1,24 @@
+tests/test_config_data_cpu.py
+  s_a28dca5ed58e77::t_44d2b48dae9f36 525
+tests/test_qwen_chat_tools_cpu.py
+  s_a28dca5ed58e77::t_44d2b48dae9f36 39-40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "29ac9c9d64d7272f4a75ecb90f2adba7a90a5c78",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_44d2b48dae9f36": 27
+  }
+}

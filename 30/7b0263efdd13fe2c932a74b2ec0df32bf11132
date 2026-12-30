@@ -1,0 +1,24 @@
+tests/test_qwen4_e2e.py
+  s_a28dca5ed58e77::t_4de33fa02ef784 40-51
+  s_a28dca5ed58e77::t_4aa6c907eedb86 52-53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "307b0263efdd13fe2c932a74b2ec0df32bf11132",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4de33fa02ef784": 19,
+    "t_7ad811c6a9f209": 19
+  }
+}

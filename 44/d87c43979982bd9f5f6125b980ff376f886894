@@ -1,0 +1,24 @@
+requirements/default.txt
+  s_c7bf7aa3c33eec::t_d47916e1afb7ec 7
+tests/test_setup_guardrails_cpu.py
+  s_c7bf7aa3c33eec::t_d47916e1afb7ec 27-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "44d87c43979982bd9f5f6125b980ff376f886894",
+  "prompts": {},
+  "sessions": {
+    "s_c7bf7aa3c33eec": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b54f-3860-72f3-96b5-3a1b64dcee7c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_d47916e1afb7ec": 28
+  }
+}

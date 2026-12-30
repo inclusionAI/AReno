@@ -1,0 +1,58 @@
+.agents/skills/areno-serve-train/scripts/train.py
+  s_f272ea34a388d2::t_3dd3820f71f02a 10,15-29,46-47,72-78,81-84
+  s_f272ea34a388d2::t_7fd18f51bf5bd0 48-55,79-80
+tests/rsi_goal.test.mjs
+  s_f272ea34a388d2::t_22154ab854a464 24,35,74-98
+  s_f272ea34a388d2::t_d5c839f4e9fbf5 99-100
+scripts/rsi-goal.mjs
+  s_f272ea34a388d2::t_77cec5fb9e66d6 2,139,181,186-188,195-196,198-200,202,205,207,215,221
+  s_f272ea34a388d2::t_22154ab854a464 83-97,117,125-128,131-138,177-178,180,182-185,194,203
+.agents/skills/areno-serve-eval/SKILL.md
+  s_f272ea34a388d2::t_5197cfc479b663 10-11,14
+.agents/skills/areno-serve-eval/scripts/eval.py
+  s_f272ea34a388d2::t_5197cfc479b663 121-127
+areno-rsi
+  s_f272ea34a388d2::t_9ca594e25a2b23 384,387
+  s_f272ea34a388d2::t_5197cfc479b663 386,388,423
+.agents/skills/areno-serve-train/SKILL.md
+  s_f272ea34a388d2::t_5197cfc479b663 26-27
+  s_f272ea34a388d2::t_9ca594e25a2b23 28
+  s_f272ea34a388d2::t_3dd3820f71f02a 29-34
+tests/test_serve_eval_skill_cpu.py
+  s_f272ea34a388d2::t_22154ab854a464 85,90,103-115
+  s_f272ea34a388d2::t_91ca13044fdc4a 116-117
+tests/test_rsi_dataset_cpu.py
+  s_f272ea34a388d2::t_7e84be90edb44c 75,77,94-97,100-101,105-108,121,124-129,141,147-148,155,164
+  s_f272ea34a388d2::t_7fd18f51bf5bd0 102-104,122-123
+  s_f272ea34a388d2::t_fee2024b4bf870 65-74
+tests/test_areno_rsi_cpu.py
+  s_f272ea34a388d2::t_7e84be90edb44c 299,436-438
+docs/concepts/rsi.rst
+  s_f272ea34a388d2::t_7e84be90edb44c 33-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "caf769a24409451d08573681f7e5e7f103168076",
+  "prompts": {},
+  "sessions": {
+    "s_f272ea34a388d2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a182-9f98-7870-b40f-96ef06eb2a23",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_22154ab854a464": 114,
+    "t_3dd3820f71f02a": 112,
+    "t_5197cfc479b663": 110,
+    "t_77cec5fb9e66d6": 114,
+    "t_7e84be90edb44c": 114,
+    "t_7fd18f51bf5bd0": 114,
+    "t_9ca594e25a2b23": 114,
+    "t_fee2024b4bf870": 114
+  }
+}

@@ -1,0 +1,30 @@
+tests/test_qwen4_cpu.py
+  s_a28dca5ed58e77::t_d423e1a0d18f4f 46
+areno/models/qwen3_5/model.py
+  s_a28dca5ed58e77::t_d423e1a0d18f4f 166,172-175
+  s_a28dca5ed58e77::t_5aa44a64a32da5 176
+areno/models/qwen4/attention.py
+  s_a28dca5ed58e77::t_d423e1a0d18f4f 1-119
+areno/models/qwen4/model.py
+  s_a28dca5ed58e77::t_d423e1a0d18f4f 22,61-62,69-81
+  s_a28dca5ed58e77::t_3e05d98a77c70c 82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f421577eb70095cb5f3e5c222acc2045f5842415",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_d423e1a0d18f4f": 19
+  }
+}

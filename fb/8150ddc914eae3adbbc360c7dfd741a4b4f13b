@@ -1,0 +1,31 @@
+recipes/new_announcement.md
+  s_55d9eae9372a65::t_0138a8642cfb5c 1-5
+recipes/notebook/Kaggle-Qwen3_(4B)-Instruct.ipynb
+  s_d4a79e17ca0679::t_2cf2b5a3e6d2fc 1-337
+recipes/notebook/Qwen3_(4B)-Instruct.ipynb
+  s_d4a79e17ca0679::t_11ecb49cc78f60 1-343
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "fb8150ddc914eae3adbbc360c7dfd741a4b4f13b",
+  "prompts": {},
+  "sessions": {
+    "s_55d9eae9372a65": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a63c-64a2-7a80-9b3e-4d725cbc07f3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Boris <coolhzb@gmail.com>"
+    },
+    "s_d4a79e17ca0679": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b154-e8ce-7bf1-bd8a-97ce0f4583ba",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Boris <coolhzb@gmail.com>"
+    }
+  }
+}

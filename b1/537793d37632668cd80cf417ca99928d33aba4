@@ -1,0 +1,74 @@
+areno/models/__init__.py
+  s_a28dca5ed58e77::t_03655d0340b10b 28-34,111,129
+areno/models/qwen4/__init__.py
+  s_a28dca5ed58e77::t_03655d0340b10b 1-5
+areno/models/qwen4/model.py
+  s_a28dca5ed58e77::t_d01e3d4a192d95 1-21,24-48,50-60,63-68,83-122,124,126-129,131-133,135-163,165-171,172,173,177-178,181-184,197-238
+  s_a28dca5ed58e77::t_c0ccf6553bacfe 239-259
+  s_a28dca5ed58e77::t_7874ed13439c35 123,125,130,134,164,174-176,179-180,185-195
+  s_a28dca5ed58e77::t_e5d00e7156dc5d 196
+  s_a28dca5ed58e77::t_d423e1a0d18f4f 22,61-62,69-81
+  s_a28dca5ed58e77::t_3e05d98a77c70c 82
+  s_a28dca5ed58e77::t_ff101f991e8f41 23,49
+areno/models/qwen4/ple.py
+  s_a28dca5ed58e77::t_03655d0340b10b 1-8,10-12,22-38,40-84,88-89,104-114,116-153,155-160,161-167
+  s_a28dca5ed58e77::t_ca04b0d516d820 168
+  s_a28dca5ed58e77::t_7874ed13439c35 85-87,90-103,115,154
+  s_a28dca5ed58e77::t_ff101f991e8f41 9,13-21,39
+areno/models/qwen4/checkpoint.py
+  s_a28dca5ed58e77::t_52bed5f1920ca6 1-91,100,105-114,116-120
+  s_a28dca5ed58e77::t_7874ed13439c35 101-104,115
+  s_a28dca5ed58e77::t_badf8a5a5eb52c 92-99
+tests/test_qwen4_cpu.py
+  s_a28dca5ed58e77::t_0cfe71b1d9e49d 1-4,6-9,11-16,27-57,59-77,79-96,101-107,118-123,125-132,136-144,146,162-169
+  s_a28dca5ed58e77::t_9f665163108c60 145,147-161
+  s_a28dca5ed58e77::t_7874ed13439c35 78,97-100,108-114
+  s_a28dca5ed58e77::t_2eddb8efd730ee 115-117,124,133-135
+  s_a28dca5ed58e77::t_d423e1a0d18f4f 58
+  s_a28dca5ed58e77::t_b1cbef7bdefd0f 170-180
+  s_a28dca5ed58e77::t_641af478cb2606 5,10,17-24
+  s_a28dca5ed58e77::t_d6925327686f7a 25-26
+tests/test_qwen4_cuda.py
+  s_a28dca5ed58e77::t_83ca32b75dd0fa 1-5,6-13,15-37,39-65
+  s_a28dca5ed58e77::t_5bda1f1f7e6db7 14
+  s_a28dca5ed58e77::t_e5b37f097e9779 38
+  s_a28dca5ed58e77::t_1a987afab8426c 66-85
+  s_a28dca5ed58e77::t_b1cbef7bdefd0f 86-98
+areno/engine/runtime/decode_graph.py
+  s_a28dca5ed58e77::t_7874ed13439c35 171-174,194-196,289-291
+tests/test_qwen4_e2e.py
+  s_a28dca5ed58e77::t_1a987afab8426c 1-39,54-76
+  s_a28dca5ed58e77::t_93cdbf1eeb42e1 77-90
+  s_a28dca5ed58e77::t_4de33fa02ef784 40-51
+  s_a28dca5ed58e77::t_4aa6c907eedb86 52-53
+areno/models/qwen3_5/model.py
+  s_a28dca5ed58e77::t_d423e1a0d18f4f 166,172-175
+  s_a28dca5ed58e77::t_5aa44a64a32da5 176
+areno/models/qwen4/attention.py
+  s_a28dca5ed58e77::t_d423e1a0d18f4f 1-119
+docs/models/supported.rst
+  s_a28dca5ed58e77::t_a3782567337568 34-36,85-106
+  s_a28dca5ed58e77::t_ef95cfb7db37db 107-119
+areno/dashboard/flow/model_presets.py
+  s_a28dca5ed58e77::t_641af478cb2606 16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "b1537793d37632668cd80cf417ca99928d33aba4",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03655d0340b10b": 19,
+    "t_d01e3d4a192d95": 19
+  }
+}

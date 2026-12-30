@@ -1,0 +1,25 @@
+areno/dashboard/flow/model_presets.py
+  s_a28dca5ed58e77::t_641af478cb2606 16
+tests/test_qwen4_cpu.py
+  s_a28dca5ed58e77::t_641af478cb2606 5,10,17-24
+  s_a28dca5ed58e77::t_d6925327686f7a 25-26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "857877674ac59a9b9423d70f7b390bd91c3c68db",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_641af478cb2606": 22
+  }
+}

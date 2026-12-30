@@ -1,0 +1,21 @@
+areno/api/tool_call_parser.py
+  s_a28dca5ed58e77::t_58107dc13963b4 151,259-290,311
+tests/test_agentic_cpu.py
+  s_a28dca5ed58e77::t_574e115ee5bf79 1218-1235
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c8216650c872525ea68466ad2e51fb5b67bd340e",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

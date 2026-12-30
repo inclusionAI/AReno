@@ -1,0 +1,18 @@
+docs/cli/diagnostics.rst
+  h_8e00c54f303cea 48-50,56,60,62-70
+tests/test_cli_diagnostics_cpu.py
+  h_8e00c54f303cea 3,9,85-94,96-120,149,360
+areno/cli/diagnostics.py
+  h_8e00c54f303cea 82-83,85-87,89-102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "0cb3325b7f596e86862a182aa0b4facb8a3db2ee",
+  "prompts": {},
+  "humans": {
+    "h_8e00c54f303cea": {
+      "author": "Boris <coolhzb@gmail.com>"
+    }
+  }
+}

@@ -1,0 +1,33 @@
+docs/index.rst
+  s_f272ea34a388d2::t_e7007fd7c79547 27
+README.md
+  s_f272ea34a388d2::t_e7007fd7c79547 29-39
+docs/concepts/training-loop.rst
+  s_f272ea34a388d2::t_e7007fd7c79547 31
+docs/cli/inference.rst
+  s_f272ea34a388d2::t_093126210a7dec 345-346,413
+  s_f272ea34a388d2::t_e7007fd7c79547 418-420
+  s_f272ea34a388d2::t_c9e96ae5aacf8b 414
+docs/concepts/rsi.rst
+  s_f272ea34a388d2::t_e7007fd7c79547 1-86
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "62ef6f1ff2c8a88137821c005e824a79a8f6e531",
+  "prompts": {},
+  "sessions": {
+    "s_f272ea34a388d2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a182-9f98-7870-b40f-96ef06eb2a23",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_093126210a7dec": 15,
+    "t_e7007fd7c79547": 15
+  }
+}

@@ -1,0 +1,14 @@
+recipes/original/gemma4_e2b.ipynb
+  h_8e00c54f303cea 1-324
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "57fe93a0bad55e9a327a0c5b7d2846dcb1203874",
+  "prompts": {},
+  "humans": {
+    "h_8e00c54f303cea": {
+      "author": "Boris <coolhzb@gmail.com>"
+    }
+  }
+}

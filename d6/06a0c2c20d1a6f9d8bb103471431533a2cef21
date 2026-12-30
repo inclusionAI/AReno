@@ -1,0 +1,26 @@
+docs/cli/diagnostics.rst
+  s_c35f888a4ee016::t_ed22150ef70bce 71
+tests/test_cli_diagnostics_cpu.py
+  s_c35f888a4ee016::t_ed22150ef70bce 114,122,147,158
+areno/cli/diagnostics.py
+  s_c35f888a4ee016::t_ed22150ef70bce 174
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "d606a0c2c20d1a6f9d8bb103471431533a2cef21",
+  "prompts": {},
+  "sessions": {
+    "s_c35f888a4ee016": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab31-6cce-7623-8358-547aab2ebe37",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Boris <coolhzb@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ed22150ef70bce": 14
+  }
+}

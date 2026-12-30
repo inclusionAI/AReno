@@ -1,0 +1,24 @@
+areno/accel/kernels/invariant_linear.py
+  s_454ea8929395ff::t_995068840f0573 38-40,78
+tests/test_native_attention_gpu.py
+  s_454ea8929395ff::t_995068840f0573 670-679
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "eae6056d552cfcc3a7e2a73502888c9711f0c1d5",
+  "prompts": {},
+  "sessions": {
+    "s_454ea8929395ff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f0c-b551-7e60-beed-9a2e943879f5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_995068840f0573": 214
+  }
+}

@@ -1,0 +1,19 @@
+tests/run_gpt_oss_validation.py
+  s_a28dca5ed58e77::t_69bdadb00eaec6 13,114-116,124,140,155,169-171,189-192,198-201,221-224
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "2916efc42721bf11ab286cfd20fe2bb94a9bb5dd",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

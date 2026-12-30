@@ -1,0 +1,38 @@
+areno/api/tokenizer.py
+  s_a28dca5ed58e77::t_64236fe23faa41 37-51
+areno/api/tool_call_parser.py
+  s_a28dca5ed58e77::t_6625ee18453fcf 114
+  s_a28dca5ed58e77::t_64236fe23faa41 62,64,105,107-108,521,540-549,587,634-636
+  s_a28dca5ed58e77::t_ad743bf7cad096 106
+areno/api/openai_chat.py
+  s_a28dca5ed58e77::t_64236fe23faa41 10,75
+tests/test_qwen_chat_tools_cpu.py
+  s_a28dca5ed58e77::t_07fe1b7b67531b 60-62,65-84,86,89-92
+  s_a28dca5ed58e77::t_6625ee18453fcf 1-59,63-64,85,87-88,93-98
+areno/api/agentic.py
+  s_a28dca5ed58e77::t_64236fe23faa41 40,913
+areno/cli/serve_train.py
+  s_a28dca5ed58e77::t_64236fe23faa41 26,160
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5172f008b12b40f991b028502436817961338635",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_07fe1b7b67531b": 25,
+    "t_64236fe23faa41": 25,
+    "t_6625ee18453fcf": 25,
+    "t_ad743bf7cad096": 25
+  }
+}

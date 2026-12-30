@@ -1,0 +1,25 @@
+areno/accel/kernels/nf4_moe.py
+  s_a28dca5ed58e77::t_0170eff20d82b5 287,294-295,298-305,308-311
+areno/adapters/lora.py
+  s_a28dca5ed58e77::t_73a2f0da858021 623-628
+areno/adapters/qlora.py
+  s_a28dca5ed58e77::t_bafe0d4ceadf08 19,29-30
+areno/models/gpt_oss/model.py
+  s_a28dca5ed58e77::t_d642d59b2a91bd 30,121-122,124-129,132,137-139,141-150,152,157-158,166,184,279-285,315
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "2c92958042b7752cbb6a08f0f65e46c6dd4715b0",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

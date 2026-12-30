@@ -1,0 +1,63 @@
+tests/test_serve_eval_skill_cpu.py
+  s_f272ea34a388d2::t_392c0f06343f23 85-98
+areno-rsi
+  s_f272ea34a388d2::t_d036554a7c66c5 140-141,334-338,353
+  s_f272ea34a388d2::t_eba57ab6b78a85 339
+tests/test_rsi_dataset_cpu.py
+  s_f272ea34a388d2::t_392c0f06343f23 1-136
+.agents/skills/areno-rsi-dataset-prepare/scripts/prepare.py
+  s_f272ea34a388d2::t_392c0f06343f23 8,15,26,41
+  s_f272ea34a388d2::t_d036554a7c66c5 1-7,9-14,16-25,27-40,42-85
+.agents/skills/areno-rsi-dataset-prepare/agents/openai.yaml
+  s_f272ea34a388d2::t_f4fc16a9c2942e 1-4
+.agents/skills/areno-serve-train/scripts/train.py
+  s_f272ea34a388d2::t_3f06ecbe66d553 15-26,55
+  s_f272ea34a388d2::t_6324c6e91d1b8d 8,31,50-54,56-62,76,82-85
+  s_f272ea34a388d2::t_392c0f06343f23 14
+  s_f272ea34a388d2::t_029e1eaea7c14a 86
+docs/cli/inference.rst
+  s_f272ea34a388d2::t_03a855abf3860c 500-510
+tests/test_areno_rsi_cpu.py
+  s_f272ea34a388d2::t_d036554a7c66c5 38-39,162-163,222-224,235
+.agents/skills/areno-serve-eval/scripts/eval.py
+  s_f272ea34a388d2::t_7f9d18bda5a35f 61-62,90-93,97,108-109,117-120
+  s_f272ea34a388d2::t_d036554a7c66c5 42-43
+.agents/skills/areno-rsi-dataset-prepare/SKILL.md
+  s_f272ea34a388d2::t_392c0f06343f23 3,6,8-33
+  s_f272ea34a388d2::t_f4fc16a9c2942e 1-2,4-5,7
+docs/concepts/rsi.rst
+  s_f272ea34a388d2::t_03a855abf3860c 25-34,37-41
+  s_f272ea34a388d2::t_c9338c5b920d03 42
+README.md
+  s_f272ea34a388d2::t_03a855abf3860c 39
+.agents/skills/areno-serve-eval/SKILL.md
+  s_f272ea34a388d2::t_9861779d58c2a5 10-11,14-15
+.agents/skills/areno-serve-train/SKILL.md
+  s_f272ea34a388d2::t_ebd44469323609 26-30,34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "66265ca0532876215dd80ccbcfde66d57ea8f285",
+  "prompts": {},
+  "sessions": {
+    "s_f272ea34a388d2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a182-9f98-7870-b40f-96ef06eb2a23",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03a855abf3860c": 79,
+    "t_392c0f06343f23": 79,
+    "t_3f06ecbe66d553": 79,
+    "t_6324c6e91d1b8d": 79,
+    "t_7f9d18bda5a35f": 79,
+    "t_d036554a7c66c5": 79,
+    "t_eba57ab6b78a85": 79,
+    "t_f4fc16a9c2942e": 79
+  }
+}

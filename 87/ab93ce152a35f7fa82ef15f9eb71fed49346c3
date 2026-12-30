@@ -1,0 +1,25 @@
+areno/engine/worker.py
+  s_4c24b27a14d396::t_388b2f3c1d5e82 88
+docs/concepts/native-lora.rst
+  s_4c24b27a14d396::t_388b2f3c1d5e82 54-56,58-59,61-66
+areno/engine/runtime/decoder.py
+  s_4c24b27a14d396::t_388b2f3c1d5e82 37,42
+tests/test_decoder_memory_cuda.py
+  s_4c24b27a14d396::t_388b2f3c1d5e82 150-155,159
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "87ab93ce152a35f7fa82ef15f9eb71fed49346c3",
+  "prompts": {},
+  "sessions": {
+    "s_4c24b27a14d396": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22a4b-34fc-7b91-b779-52a2efb8d12b",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

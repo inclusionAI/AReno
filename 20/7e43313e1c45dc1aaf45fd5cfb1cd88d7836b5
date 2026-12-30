@@ -1,0 +1,20 @@
+docs/models/supported.rst
+  s_a28dca5ed58e77::t_a3782567337568 34-36,85-106
+  s_a28dca5ed58e77::t_ef95cfb7db37db 107-119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "207e43313e1c45dc1aaf45fd5cfb1cd88d7836b5",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,42 @@
+docs/cli/inference.rst
+  s_f272ea34a388d2::t_e1c79dcf44d6b5 77-82
+  s_f272ea34a388d2::t_96278d20a07b20 478-479
+areno/cli/serve_train.py
+  s_f272ea34a388d2::t_a9f1f8b030d5cd 68,108-114
+areno-rsi
+  s_f272ea34a388d2::t_9f64caa02e7787 307-317,326
+  s_f272ea34a388d2::t_a9f1f8b030d5cd 289
+tests/test_serve_train_cpu.py
+  s_f272ea34a388d2::t_e1c79dcf44d6b5 62,129-158
+  s_f272ea34a388d2::t_8e96ca9f1d4a3a 159-160
+areno/cli/serve.py
+  s_f272ea34a388d2::t_a9f1f8b030d5cd 175,186-197,430,744,1207-1212,1284
+tests/test_serve_cli_cpu.py
+  s_f272ea34a388d2::t_e1c79dcf44d6b5 258,290,331
+  s_f272ea34a388d2::t_a0621eb39218ad 332-335
+tests/test_areno_rsi_cpu.py
+  s_f272ea34a388d2::t_96278d20a07b20 206-207
+  s_f272ea34a388d2::t_e1c79dcf44d6b5 204-205
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "5c7fc601258f69825f186a1ee54e755895b61c68",
+  "prompts": {},
+  "sessions": {
+    "s_f272ea34a388d2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a182-9f98-7870-b40f-96ef06eb2a23",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_96278d20a07b20": 38,
+    "t_9f64caa02e7787": 38,
+    "t_a9f1f8b030d5cd": 38,
+    "t_e1c79dcf44d6b5": 38
+  }
+}

@@ -1,0 +1,90 @@
+.agents/skills/areno-rsi-dataset-prepare/scripts/prepare.py
+  s_f272ea34a388d2::t_392c0f06343f23 8,15,26,41
+  s_f272ea34a388d2::t_d036554a7c66c5 1-7,9-14,16-25,27-40,42-85
+README.md
+  s_f272ea34a388d2::t_03a855abf3860c 39
+  s_f272ea34a388d2::t_8ad2bbf4d7bbc6 31,36
+tests/test_serve_eval_skill_cpu.py
+  s_f272ea34a388d2::t_a41ed6896c5de0 4,8,69-81
+  s_f272ea34a388d2::t_50c18085637218 82-83
+  s_f272ea34a388d2::t_392c0f06343f23 102-115
+tests/test_areno_rsi_cpu.py
+  s_f272ea34a388d2::t_b103b0770af6d0 299-309,332-333,382-408,410
+  s_f272ea34a388d2::t_af7cd516e9d71c 29,33-42,58-75,240-242,279,346,351-352
+  s_f272ea34a388d2::t_d036554a7c66c5 86-87,158,194,212-213,273,280,283
+  s_f272ea34a388d2::t_a41ed6896c5de0 409
+  s_f272ea34a388d2::t_fff19d6f08bdcd 43-57,225-229,349-350,380
+  s_f272ea34a388d2::t_b6fabe84a2192d 230-231
+areno-rsi
+  s_f272ea34a388d2::t_67a53b86cbf408 176-177,374,380,406
+  s_f272ea34a388d2::t_c8bc1986caab99 13-15,30,50-56,64-65,143,287
+  s_f272ea34a388d2::t_9a79e5c2a30948 20,32,38,147,229,240-243,250,253,256-270
+  s_f272ea34a388d2::t_d036554a7c66c5 160-161,366,372-373,375-378,381-382,385-405,407-412,420
+  s_f272ea34a388d2::t_a41ed6896c5de0 379
+  s_f272ea34a388d2::t_3437e4643b2f83 425,428
+.agents/skills/areno-serve-train/SKILL.md
+  s_f272ea34a388d2::t_ebd44469323609 26-27,29-30,34
+  s_f272ea34a388d2::t_a41ed6896c5de0 28
+.agents/skills/areno-serve-eval/scripts/eval.py
+  s_f272ea34a388d2::t_a41ed6896c5de0 20
+  s_f272ea34a388d2::t_d036554a7c66c5 42-43
+  s_f272ea34a388d2::t_7f9d18bda5a35f 61-62,90-93,97,108-109,117-120
+tests/test_rsi_dataset_cpu.py
+  s_f272ea34a388d2::t_392c0f06343f23 1-136
+.agents/skills/areno-serve-eval/SKILL.md
+  s_f272ea34a388d2::t_a41ed6896c5de0 11
+  s_f272ea34a388d2::t_9861779d58c2a5 10,14-15
+docs/concepts/rsi.rst
+  s_f272ea34a388d2::t_03a855abf3860c 25-34,37-41
+  s_f272ea34a388d2::t_c9338c5b920d03 42
+.agents/skills/areno-serve-train/scripts/train.py
+  s_f272ea34a388d2::t_3f06ecbe66d553 15-26,55
+  s_f272ea34a388d2::t_029e1eaea7c14a 86
+  s_f272ea34a388d2::t_392c0f06343f23 14
+  s_f272ea34a388d2::t_6324c6e91d1b8d 8,31,50-54,56-62,76,82-85
+.agents/skills/areno-rsi-dataset-prepare/SKILL.md
+  s_f272ea34a388d2::t_f4fc16a9c2942e 1-2,4-5,7
+  s_f272ea34a388d2::t_392c0f06343f23 3,6,8-33
+docs/cli/inference.rst
+  s_f272ea34a388d2::t_8350e069b2e365 486
+  s_f272ea34a388d2::t_8ad2bbf4d7bbc6 463,482-485
+  s_f272ea34a388d2::t_9a79e5c2a30948 455-457
+  s_f272ea34a388d2::t_c8bc1986caab99 496-503
+  s_f272ea34a388d2::t_03a855abf3860c 516-518,520-526
+  s_f272ea34a388d2::t_a68eaaca351046 519
+.agents/skills/areno-rsi-dataset-prepare/agents/openai.yaml
+  s_f272ea34a388d2::t_f4fc16a9c2942e 1-4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "538f1cf09b32b3b0bfc8215267c4644e1d0c425e",
+  "prompts": {},
+  "sessions": {
+    "s_f272ea34a388d2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a182-9f98-7870-b40f-96ef06eb2a23",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_03a855abf3860c": 79,
+    "t_392c0f06343f23": 79,
+    "t_3f06ecbe66d553": 79,
+    "t_6324c6e91d1b8d": 79,
+    "t_67a53b86cbf408": 80,
+    "t_7f9d18bda5a35f": 79,
+    "t_8ad2bbf4d7bbc6": 80,
+    "t_9a79e5c2a30948": 95,
+    "t_a41ed6896c5de0": 84,
+    "t_a68eaaca351046": 85,
+    "t_af7cd516e9d71c": 93,
+    "t_c8bc1986caab99": 93,
+    "t_d036554a7c66c5": 79,
+    "t_f4fc16a9c2942e": 79,
+    "t_fff19d6f08bdcd": 95
+  }
+}

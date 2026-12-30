@@ -1,0 +1,27 @@
+tests/test_dashboard_metrics_path_cpu.py
+  s_c7bf7aa3c33eec::t_9ac9f46ce1ed75 1,9,21-28,30
+  s_c7bf7aa3c33eec::t_283e769ec440c4 29,31-33
+  s_c7bf7aa3c33eec::t_469c8c214f6bd6 34-35
+areno/api/metrics.py
+  s_c7bf7aa3c33eec::t_9ac9f46ce1ed75 136-138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "54abc33cd9e42cfd7b21574df63c6a6661285cd1",
+  "prompts": {},
+  "sessions": {
+    "s_c7bf7aa3c33eec": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b54f-3860-72f3-96b5-3a1b64dcee7c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_283e769ec440c4": 17,
+    "t_9ac9f46ce1ed75": 17
+  }
+}

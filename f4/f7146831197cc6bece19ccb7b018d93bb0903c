@@ -1,0 +1,58 @@
+docs/cli/inference.rst
+  s_238ffd68fdb8ee::t_669ce8a2225159 57-58
+areno/cli/model_refs.py
+  s_238ffd68fdb8ee::t_939647e43588cc 13-15
+  s_238ffd68fdb8ee::t_d0059c53122a5c 8-9,52
+tests/test_cli_model_refs_cpu.py
+  s_238ffd68fdb8ee::t_8230d008a23b4e 25,27,30,32,50,60,63-66,92,95,98
+areno/api/trainer_config.py
+  s_238ffd68fdb8ee::t_d0059c53122a5c 19,35
+tests/test_serve_cli_cpu.py
+  s_238ffd68fdb8ee::t_8230d008a23b4e 252,255
+areno/cli/train.py
+  s_238ffd68fdb8ee::t_d0059c53122a5c 33,283,1005,1638,1697,1892
+  s_238ffd68fdb8ee::t_e1e128365c7fa7 1890
+docs/cli/training.rst
+  s_238ffd68fdb8ee::t_669ce8a2225159 92-94
+areno/api/defaults.py
+  s_238ffd68fdb8ee::t_d0059c53122a5c 4
+areno/cli/serve.py
+  s_238ffd68fdb8ee::t_e1e128365c7fa7 1182
+  s_238ffd68fdb8ee::t_d0059c53122a5c 1184
+tests/test_opd_config_cpu.py
+  s_238ffd68fdb8ee::t_7abd2c6f24015a 104-105
+tests/test_train_cli_config_cpu.py
+  s_238ffd68fdb8ee::t_8230d008a23b4e 61-66,276,443
+tests/test_config_data_cpu.py
+  s_238ffd68fdb8ee::t_8230d008a23b4e 878-879
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f4f7146831197cc6bece19ccb7b018d93bb0903c",
+  "prompts": {},
+  "sessions": {
+    "s_238ffd68fdb8ee": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c63e-b1e1-75d0-a3e1-e2531b8b4bd5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Boris <coolhzb@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0b4713ac7353e9": 1,
+    "t_38fa5d225f853d": 3,
+    "t_3d9fe6e9bd3f10": 2,
+    "t_669ce8a2225159": 1,
+    "t_7abd2c6f24015a": 2,
+    "t_7b0bf17f5aaabb": 2,
+    "t_8230d008a23b4e": 1,
+    "t_939647e43588cc": 1,
+    "t_c7a43fd168a531": 3,
+    "t_d0059c53122a5c": 1,
+    "t_e1e128365c7fa7": 1,
+    "t_fb742f7f29bee3": 3
+  }
+}

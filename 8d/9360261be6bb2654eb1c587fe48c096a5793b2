@@ -1,0 +1,40 @@
+areno/api/backend/mlx/provider.py
+  s_c7bf7aa3c33eec::t_11127752f68d24 232-243
+areno/api/backend/mlx/quantization.py
+  s_c7bf7aa3c33eec::t_11127752f68d24 7,80-82
+tests/test_mlx_online_quantization_cpu.py
+  s_c7bf7aa3c33eec::t_29b1d775f3e90c 15,22-23
+  s_c7bf7aa3c33eec::t_7324696cffe95f 4,13-14,16-21,24-37
+  s_c7bf7aa3c33eec::t_4279d8b2d7a3ed 38-39
+tests/test_dashboard_metrics_path_cpu.py
+  s_c7bf7aa3c33eec::t_9ac9f46ce1ed75 1,9,21-28,30
+  s_c7bf7aa3c33eec::t_283e769ec440c4 29,31-33
+  s_c7bf7aa3c33eec::t_469c8c214f6bd6 34-35
+areno/api/metrics.py
+  s_c7bf7aa3c33eec::t_9ac9f46ce1ed75 136-138
+requirements/default.txt
+  s_c7bf7aa3c33eec::t_d47916e1afb7ec 7
+tests/test_setup_guardrails_cpu.py
+  s_c7bf7aa3c33eec::t_d47916e1afb7ec 27-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "8d9360261be6bb2654eb1c587fe48c096a5793b2",
+  "prompts": {},
+  "sessions": {
+    "s_c7bf7aa3c33eec": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b54f-3860-72f3-96b5-3a1b64dcee7c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_11127752f68d24": 12,
+    "t_29b1d775f3e90c": 12,
+    "t_7324696cffe95f": 12
+  }
+}

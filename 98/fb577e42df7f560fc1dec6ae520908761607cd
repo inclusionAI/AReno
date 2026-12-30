@@ -1,0 +1,37 @@
+.agents/skills/areno-serve-eval/SKILL.md
+  s_f272ea34a388d2::t_f6b0a93214eb9c 1-26
+.agents/skills/areno-serve-eval/agents/openai.yaml
+  s_f272ea34a388d2::t_398e5b714c8a39 1-4
+.agents/skills/areno-serve-eval/scripts/eval.py
+  s_f272ea34a388d2::t_b75c9ea0072323 1-115
+.agents/skills/areno-serve-train/SKILL.md
+  s_f272ea34a388d2::t_8851e59bc752da 26
+README.md
+  s_f272ea34a388d2::t_b44634588cb2e8 39-40
+areno-rsi
+  s_f272ea34a388d2::t_9e38aa479c40e6 140-142,298-313,328-329,332-341,349
+docs/cli/inference.rst
+  s_f272ea34a388d2::t_9cd9b495738025 500-508
+docs/concepts/rsi.rst
+  s_f272ea34a388d2::t_e50fd0062d043e 25-34
+tests/test_areno_rsi_cpu.py
+  s_f272ea34a388d2::t_0c41cccb6198f6 33-38,158-159,221-223,228-229,249-257,311-317
+tests/test_serve_eval_skill_cpu.py
+  s_f272ea34a388d2::t_2a20fdaa9c3462 1-103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "98fb577e42df7f560fc1dec6ae520908761607cd",
+  "prompts": {},
+  "sessions": {
+    "s_f272ea34a388d2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a182-9f98-7870-b40f-96ef06eb2a23",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

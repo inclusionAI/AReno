@@ -1,0 +1,22 @@
+docs/cli/inference.rst
+  s_f272ea34a388d2::t_75a5946ed4a532 429-433
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "ea555a69004e67dd1e7e30a3ec312d7ccebe8287",
+  "prompts": {},
+  "sessions": {
+    "s_f272ea34a388d2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a182-9f98-7870-b40f-96ef06eb2a23",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_75a5946ed4a532": 30
+  }
+}

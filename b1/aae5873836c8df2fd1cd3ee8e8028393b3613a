@@ -1,0 +1,31 @@
+README.md
+  s_f272ea34a388d2::t_72ad1a1f56d508 38
+areno-rsi
+  s_f272ea34a388d2::t_2867b1ca5700c2 8-9,15,26-27,32,56-58,127,218-220,223-225,227-229,301,308,311,317-325
+docs/cli/inference.rst
+  s_f272ea34a388d2::t_72ad1a1f56d508 448-467,480
+tests/test_areno_rsi_cpu.py
+  s_f272ea34a388d2::t_cb65dead2b6c3d 128-139,154,158,205-213,238,240-264,266-267
+  s_f272ea34a388d2::t_ee6cf3f51c0c65 268-269
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "b1aae5873836c8df2fd1cd3ee8e8028393b3613a",
+  "prompts": {},
+  "sessions": {
+    "s_f272ea34a388d2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a182-9f98-7870-b40f-96ef06eb2a23",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2867b1ca5700c2": 32,
+    "t_72ad1a1f56d508": 32,
+    "t_cb65dead2b6c3d": 32
+  }
+}

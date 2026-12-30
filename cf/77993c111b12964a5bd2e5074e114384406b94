@@ -1,0 +1,37 @@
+areno/accel/kernels/nf4_moe.py
+  s_a28dca5ed58e77::t_0170eff20d82b5 287,294-295,298-305,308-311
+areno/adapters/lora.py
+  s_a28dca5ed58e77::t_73a2f0da858021 623-628
+areno/adapters/qlora.py
+  s_a28dca5ed58e77::t_bafe0d4ceadf08 19,29-30
+areno/models/gpt_oss/model.py
+  s_a28dca5ed58e77::t_d642d59b2a91bd 30,121-122,124-129,132,137-139,141-150,152,157-158,166,184,279-285,315
+tests/run_gpt_oss_validation.py
+  s_a28dca5ed58e77::t_69bdadb00eaec6 13,114-116,124,140,155,169-171,189-192,198-201,221-224
+tests/test_gpt_oss_cpu.py
+  s_a28dca5ed58e77::t_4738a48581d61d 126-157
+tests/test_gpt_oss_cuda.py
+  s_a28dca5ed58e77::t_a5b7fa2b412506 193-248
+docs/concepts/native-lora.rst
+  s_a28dca5ed58e77::t_dacf2e677d9924 17,47-48,52-59
+tests/test_native_policy_logprobs_e2e.py
+  s_a28dca5ed58e77::t_7ba408e3a0cf5e 53-69
+areno/engine/checkpoints/common.py
+  s_a28dca5ed58e77::t_348480aee7c2c9 51,726-728,731
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "cf77993c111b12964a5bd2e5074e114384406b94",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

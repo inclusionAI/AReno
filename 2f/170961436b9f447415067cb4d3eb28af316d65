@@ -1,0 +1,22 @@
+tests/test_qwen4_cuda.py
+  s_a28dca5ed58e77::t_5bda1f1f7e6db7 14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "2f170961436b9f447415067cb4d3eb28af316d65",
+  "prompts": {},
+  "sessions": {
+    "s_a28dca5ed58e77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bfa7-254d-7b32-aff1-78f5fee3f1d3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8b4ec48fe021d8": 19
+  }
+}

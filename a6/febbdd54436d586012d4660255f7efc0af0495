@@ -1,0 +1,23 @@
+areno-rsi
+  s_f272ea34a388d2::t_37462fb7b073e6 313-315
+docs/concepts/rsi.rst
+  s_f272ea34a388d2::t_467c889cf5c26e 25-29
+tests/test_areno_rsi_cpu.py
+  s_f272ea34a388d2::t_4b94032953df50 211-213
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a6febbdd54436d586012d4660255f7efc0af0495",
+  "prompts": {},
+  "sessions": {
+    "s_f272ea34a388d2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a182-9f98-7870-b40f-96ef06eb2a23",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  }
+}

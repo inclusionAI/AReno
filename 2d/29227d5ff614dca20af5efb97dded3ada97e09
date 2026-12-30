@@ -1,0 +1,50 @@
+areno/api/algorithms.py
+  s_454ea8929395ff::t_eb6baf7358fe8d 289-294,332,334-335
+areno/api/jev/labels/config.py
+  s_454ea8929395ff::t_eb6baf7358fe8d 6,71-103
+tests/test_rlcd_cpu.py
+  s_454ea8929395ff::t_f179f1953a5d44 1,5,8,12-13,15-23,26-29,31-38,42,63,65-69,71-72
+  s_454ea8929395ff::t_f1d4603923a1f4 30
+  s_454ea8929395ff::t_22d25f23240289 9-11,14,25,70
+areno/api/jev/labels/trainer.py
+  s_454ea8929395ff::t_4b6b95f3ad0565 52-62,64-71,117-118
+  s_454ea8929395ff::t_22d25f23240289 63
+  s_454ea8929395ff::t_eb6baf7358fe8d 72-73
+docs/cli/training.rst
+  s_454ea8929395ff::t_f179f1953a5d44 52-60
+areno/cli/train.py
+  s_454ea8929395ff::t_eb6baf7358fe8d 1101,1163,1280-1286
+areno/api/jev/labels/loss.py
+  s_454ea8929395ff::t_b0c9787a5234e6 71-73,75,77-114
+areno/api/jev/labels/rlcd.py
+  s_454ea8929395ff::t_6d5f5caf485285 1-46,51-73,82-85
+  s_454ea8929395ff::t_22d25f23240289 47-50,74-81
+areno/engine/training.py
+  s_454ea8929395ff::t_b0c9787a5234e6 40,221-226,229-234,246-247,565-575
+  s_454ea8929395ff::t_22d25f23240289 227-228
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "2d29227d5ff614dca20af5efb97dded3ada97e09",
+  "prompts": {},
+  "sessions": {
+    "s_454ea8929395ff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f0c-b551-7e60-beed-9a2e943879f5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "xsuler <sule.sl@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_22d25f23240289": 213,
+    "t_4b6b95f3ad0565": 213,
+    "t_6d5f5caf485285": 213,
+    "t_b0c9787a5234e6": 213,
+    "t_eb6baf7358fe8d": 213,
+    "t_f179f1953a5d44": 213,
+    "t_f1d4603923a1f4": 213
+  }
+}
