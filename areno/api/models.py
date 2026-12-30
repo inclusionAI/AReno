@@ -70,6 +70,8 @@ class RolloutResult(BaseModel):
 
     sequences: list[RolloutSequence] = Field(default_factory=list)
     adapter_version: int | None = Field(default=None)
+    # Actual policy weights used at sampling start, independent of adapter registry state.
+    policy_version: int | None = Field(default=None)
 
 
 class TrainSequence(BaseModel):
