@@ -58,6 +58,12 @@ def test_train_config_requires_dataset_path():
         _trainer_config_from_options(**_options(dataset_path=None, algo="sft"))
 
 
+def test_train_model_hub_defaults_to_hf():
+    with train_cli.train_command.make_context("train", [], resilient_parsing=True) as ctx:
+        assert ctx.params["model_hub"] == "hf"
+    assert TrainerConfig(algo="sft", ckpt="actor", dataset_path="dataset").model_hub == "hf"
+
+
 def test_train_config_validates_model_hub():
     with pytest.raises(UsageError, match="--model-hub must be one of: hf, modelscope"):
         _trainer_config_from_options(**_options(algo="sft", reward_fn_path=None, reward_ckpt=None, model_hub="bogus"))
@@ -267,7 +273,7 @@ def test_train_config_builds_sft_shape_without_rollout_or_role_fields():
     assert cfg.algo == "sft"
     assert cfg.ckpt == "actor"
     assert cfg.dataset_path == "dataset"
-    assert cfg.model_hub == "modelscope"
+    assert cfg.model_hub == "hf"
     assert cfg.optimizer_min_lr == 0.0
     assert cfg.attn_backend == "native"
     runtime = cfg.cuda_config().runtime
@@ -434,7 +440,7 @@ def test_training_config_summary_shows_resolved_values_and_warning():
     assert "requires_rollout  yes" in summary
     assert "ckpt            actor" in summary
     assert "dataset_path    dataset" in summary
-    assert "model_hub       modelscope" in summary
+    assert "model_hub       hf" in summary
     assert "reward_fn       none" in summary
     assert "reward_ckpt     reward-model" in summary
     assert "dp_size       4" in summary
@@ -1050,7 +1056,6 @@ def _options(**overrides):
         backend="cuda",
         ckpt="actor",
         dataset_path="dataset",
-        model_hub="modelscope",
         dataset_loader_fn=None,
         reward_fn_path=None,
         save_path="save",

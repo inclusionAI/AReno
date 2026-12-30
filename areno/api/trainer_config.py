@@ -16,7 +16,7 @@ from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from areno.adapters.config import LoraConfig
-from areno.api.defaults import DEFAULT_METRICS_LOG_DIR
+from areno.api.defaults import DEFAULT_METRICS_LOG_DIR, DEFAULT_MODEL_HUB
 
 
 @dataclass(slots=True)
@@ -32,7 +32,7 @@ class TrainerConfig:
     dataset_path: str
     backend: str | None = None
     base_model_name_or_path: str | None = field(default=None, kw_only=True)
-    model_hub: str = "modelscope"
+    model_hub: str = DEFAULT_MODEL_HUB
     mlx_quantize_bits: int | None = field(default=None, kw_only=True)
     mlx_quantize_group_size: int = field(default=64, kw_only=True)
     dataset_loader_fn: str | None = None

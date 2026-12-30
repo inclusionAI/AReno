@@ -22,14 +22,14 @@ class CliModelReferenceTest(unittest.TestCase):
     def test_resolve_model_ref_downloads_repo_id_once_with_cache(self):
         """Repeated role references should share a single snapshot_download result."""
         calls: list[str] = []
-        fake_modelscope = types.SimpleNamespace(snapshot_download=lambda repo: calls.append(repo) or f"/ms/{repo}")
+        fake_hub = types.SimpleNamespace(snapshot_download=lambda repo: calls.append(repo) or f"/hf/{repo}")
 
-        with patch.dict(sys.modules, {"modelscope": fake_modelscope}):
+        with patch.dict(sys.modules, {"huggingface_hub": fake_hub}):
             cache: dict[str, str] = {}
             first = model_refs.resolve_model_ref("Qwen/Qwen3-4B", cache)
-            second = model_refs.resolve_model_ref("Qwen/Qwen3-4B", cache)
+            second = model_refs.resolve_model_ref("Qwen/Qwen3-4B", cache, model_hub="hf")
 
-        self.assertEqual(first, "/ms/Qwen/Qwen3-4B")
+        self.assertEqual(first, "/hf/Qwen/Qwen3-4B")
         self.assertEqual(second, first)
         self.assertEqual(calls, ["Qwen/Qwen3-4B"])
 
@@ -47,7 +47,7 @@ class CliModelReferenceTest(unittest.TestCase):
     def test_resolve_model_refs_for_ppo_config_reuses_duplicate_roles(self):
         """Train config resolution should not download the same repo once per role."""
         calls: list[str] = []
-        fake_modelscope = types.SimpleNamespace(snapshot_download=lambda repo: calls.append(repo) or f"/ms/{repo}")
+        fake_hub = types.SimpleNamespace(snapshot_download=lambda repo: calls.append(repo) or f"/hf/{repo}")
         config = SimpleNamespace(
             algo="ppo",
             ckpt="org/actor",
@@ -57,13 +57,13 @@ class CliModelReferenceTest(unittest.TestCase):
             critic_ckpt="org/actor",
         )
 
-        with patch.dict(sys.modules, {"modelscope": fake_modelscope}):
+        with patch.dict(sys.modules, {"huggingface_hub": fake_hub}):
             resolved = model_refs.resolve_model_refs_for_config(config)
 
-        self.assertEqual(resolved.ckpt, "/ms/org/actor")
-        self.assertEqual(resolved.ref_ckpt, "/ms/org/actor")
-        self.assertEqual(resolved.critic_ckpt, "/ms/org/actor")
-        self.assertEqual(resolved.reward_ckpt, "/ms/org/reward")
+        self.assertEqual(resolved.ckpt, "/hf/org/actor")
+        self.assertEqual(resolved.ref_ckpt, "/hf/org/actor")
+        self.assertEqual(resolved.critic_ckpt, "/hf/org/actor")
+        self.assertEqual(resolved.reward_ckpt, "/hf/org/reward")
         self.assertEqual(calls, ["org/actor", "org/reward"])
 
     def test_resolve_model_refs_for_config_honors_modelscope_for_all_roles(self):
@@ -89,13 +89,13 @@ class CliModelReferenceTest(unittest.TestCase):
         self.assertEqual(calls, ["org/actor", "org/reward"])
 
     def test_resolve_model_refs_preserves_actor_reference_for_adapter_metadata(self):
-        fake_modelscope = types.SimpleNamespace(snapshot_download=lambda repo: f"/ms/{repo}")
+        fake_hub = types.SimpleNamespace(snapshot_download=lambda repo: f"/hf/{repo}")
         config = TrainerConfig(algo="sft", ckpt="org/actor", dataset_path="/data")
 
-        with patch.dict(sys.modules, {"modelscope": fake_modelscope}):
+        with patch.dict(sys.modules, {"huggingface_hub": fake_hub}):
             resolved = model_refs.resolve_model_refs_for_config(config)
 
-        self.assertEqual(resolved.ckpt, "/ms/org/actor")
+        self.assertEqual(resolved.ckpt, "/hf/org/actor")
         self.assertEqual(resolved.base_model_name_or_path, "org/actor")
         self.assertEqual(resolved.cuda_config().base_model_name_or_path, "org/actor")
 

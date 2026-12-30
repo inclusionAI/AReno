@@ -1179,9 +1179,9 @@ def _normalize_stop(stop: str | list[str] | None) -> list[str]:
 @click.option(
     "--model-hub",
     type=click.Choice(["hf", "modelscope"], case_sensitive=False),
-    default="modelscope",
+    default="hf",
     show_default=True,
-    help="Remote hub for non-local model refs. Use 'modelscope' for ModelScope or 'hf' for Hugging Face.",
+    help="Remote hub for non-local model refs. Use 'hf' for Hugging Face or 'modelscope' for ModelScope.",
 )
 @click.option(
     "--base-model-name-or-path",

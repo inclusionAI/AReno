@@ -5,10 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TypeVar
 
+from areno.api.defaults import DEFAULT_MODEL_HUB
+
 ConfigT = TypeVar("ConfigT")
 
 
-def resolve_model_ref(model_ref: str, cache: dict[str, str] | None = None, *, model_hub: str = "modelscope") -> str:
+def resolve_model_ref(
+    model_ref: str, cache: dict[str, str] | None = None, *, model_hub: str = DEFAULT_MODEL_HUB
+) -> str:
     """Resolve a local path or remote model id to a local checkpoint directory."""
 
     path = Path(model_ref)
@@ -45,7 +49,7 @@ def resolve_model_refs_for_config(config: ConfigT) -> ConfigT:
     """Resolve all model references in a trainer config, sharing duplicate downloads."""
 
     cache: dict[str, str] = {}
-    model_hub = str(getattr(config, "model_hub", "modelscope"))
+    model_hub = str(getattr(config, "model_hub", DEFAULT_MODEL_HUB))
     if getattr(config, "base_model_name_or_path", None) is None:
         config.base_model_name_or_path = config.ckpt
     config.ckpt = resolve_model_ref(config.ckpt, cache, model_hub=model_hub)

@@ -101,8 +101,8 @@ class OpdConfigTest(unittest.TestCase):
 
         config = OPDTrainerConfig(algo="opd", ckpt="student", dataset_path="data", teacher_ckpt="teacher")
 
-        def fake_resolve(ref, cache=None, *, model_hub="modelscope"):
-            del cache, model_hub
+        def fake_resolve(ref, cache=None, *, model_hub):
+            self.assertEqual(model_hub, "hf")
             return f"/resolved/{ref}"
 
         with patch("areno.cli.model_refs.resolve_model_ref", side_effect=fake_resolve):

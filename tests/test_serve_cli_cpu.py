@@ -249,10 +249,10 @@ def test_serve_default_max_running_prompts_is_16():
     assert option.default == 16
 
 
-def test_serve_default_model_hub_is_modelscope():
+def test_serve_default_model_hub_is_hf():
     option = next(param for param in serve_mod.serve_command.params if param.name == "model_hub")
 
-    assert option.default == "modelscope"
+    assert option.default == "hf"
 
 
 @pytest.mark.parametrize("failure", [None, "rollout", "position_limit"])

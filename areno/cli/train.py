@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING
 import click
 
 from areno.api.algorithms import get_algorithm
-from areno.api.defaults import DEFAULT_METRICS_LOG_DIR
+from areno.api.defaults import DEFAULT_METRICS_LOG_DIR, DEFAULT_MODEL_HUB
 from areno.api.trainer_config import (
     DPOTrainerConfig,
     OPDTrainerConfig,
@@ -280,7 +280,7 @@ def _trainer_config_from_options(**options) -> TrainerConfig:
     args.export_gguf_path = getattr(args, "export_gguf_path", None)
     args.gguf_file_type = getattr(args, "gguf_file_type", "f16")
     args.score_micro_bs = getattr(args, "score_micro_bs", 8)
-    args.model_hub = getattr(args, "model_hub", "modelscope")
+    args.model_hub = getattr(args, "model_hub", DEFAULT_MODEL_HUB)
     args.base_model_name_or_path = getattr(args, "base_model_name_or_path", None)
     args.train_devices = getattr(args, "train_devices", None)
     args.sequence_parallel = getattr(args, "sequence_parallel", None)
@@ -1002,7 +1002,7 @@ def _trainer_config_from_args(args) -> TrainerConfig:
     args.max_steps = getattr(args, "max_steps", None)
     args.backend = getattr(args, "backend", None)
     args.score_micro_bs = getattr(args, "score_micro_bs", 8)
-    args.model_hub = getattr(args, "model_hub", "modelscope")
+    args.model_hub = getattr(args, "model_hub", DEFAULT_MODEL_HUB)
     args.base_model_name_or_path = getattr(args, "base_model_name_or_path", None)
     args.train_devices = getattr(args, "train_devices", None)
     args.sequence_parallel = getattr(args, "sequence_parallel", None)
@@ -1635,7 +1635,7 @@ def _reward_fn_path_for_config(config: TrainerConfig) -> str | None:
 def _load_dataset_for_training(
     dataset_path: str,
     *,
-    model_hub: str = "modelscope",
+    model_hub: str = DEFAULT_MODEL_HUB,
     dataset_loader_fn: str | None,
     load_dataset,
     load_from_disk,
@@ -1694,7 +1694,7 @@ def _split_loader_fn_spec(spec_text: str) -> tuple[Path, str]:
     return Path(spec_text).resolve(), "load_training_dataset"
 
 
-def _load_dataset_from_path(dataset_path: str, *, model_hub: str = "modelscope", load_dataset, load_from_disk):
+def _load_dataset_from_path(dataset_path: str, *, model_hub: str = DEFAULT_MODEL_HUB, load_dataset, load_from_disk):
     # Existing local paths may be either HF `save_to_disk` outputs or raw
     # files. Non-existing values without a known suffix are treated as
     # Remote dataset IDs such as `gsm8k:main` or `AI-MO/NuminaMath-TIR`.
@@ -1887,9 +1887,9 @@ def _dataset_builder_for_suffix(suffix: str) -> str:
 @click.option(
     "--model-hub",
     type=click.Choice(["hf", "modelscope"], case_sensitive=False),
-    default="modelscope",
+    default="hf",
     show_default=True,
-    help="Remote hub for non-local model and dataset refs. Use 'modelscope' for ModelScope or 'hf' for Hugging Face.",
+    help="Remote hub for non-local model and dataset refs. Use 'hf' for Hugging Face or 'modelscope' for ModelScope.",
 )
 @click.option(
     "--dataset-loader-fn", default=None, help="Optional Python dataset loader function as file.py or file.py:function."

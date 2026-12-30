@@ -54,9 +54,8 @@ Options:
    Local checkpoint/tokenizer path or remote model repo ID. Required.
 
 ``--model-hub [hf|modelscope]``
-   Remote hub used when ``--model-path`` is not a local path. Use
-   ``--model-hub hf`` for Hugging Face and ``--model-hub modelscope`` for
-   ModelScope. Default: ``modelscope``.
+   Remote model IDs default to Hugging Face (``hf``). Use
+   ``--model-hub modelscope`` for ModelScope. Local paths bypass the hub.
 
 ``--tp-size INTEGER``
    Tensor parallel size. Default: ``1``. MLX requires ``1``.
