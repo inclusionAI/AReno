@@ -63,9 +63,11 @@ class _CutLogprobs(torch.autograd.Function):
                 for start in range(0, n, 1024):
                     stop = min(n, start + 1024)
                     blocks = (stop - start + 31) // 32
+                    # Spread the 32 x 128 projection over four warps like the
+                    # first pass. The explicit lane reduction fixes sum order.
                     replay_normalizer[(blocks, 32)](
                         hidden[start:stop], weight, row_max[start:stop], lse[start:stop], sums,
-                        stop - start, v, d, softcap, num_warps=1,
+                        stop - start, v, d, softcap, num_warps=4,
                     )
                     finish_normalizer[(blocks,)](lse[start:stop], sums, stop - start, num_warps=1)
         elif world_size > 1:
