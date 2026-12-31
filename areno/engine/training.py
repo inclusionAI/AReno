@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import warnings
+from contextlib import nullcontext
 
 import torch
 import torch.distributed as dist
@@ -12,6 +14,7 @@ from areno.engine.data import to_device
 from areno.engine.modeling import param_grad, unwrap_model
 from areno.engine.parallel.context import get_tp_context
 from areno.engine.protocol import TrainPayload
+from areno.engine.runtime.activation_compression import calibrate_plan, measure_plan_error
 from areno.engine.runtime.device import accelerator_module
 from areno.engine.runtime.logprobs import (
     packed_mtp_token_logprobs,
@@ -29,6 +32,17 @@ from areno.engine.runtime.train_step import (
     _pack_train_data,
     _train_meta,
 )
+
+logger = logging.getLogger(__name__)
+
+
+class _CompressionTrial:
+    """Marker for one saved-activation compression calibration forward/backward."""
+
+    __slots__ = ("override",)
+
+    def __init__(self, override=None):
+        self.override = override
 
 
 class TrainingManager:
@@ -78,6 +92,7 @@ class TrainingManager:
                     # step() keeps that bounded lookahead moving.
                     prefetch_state()
         worker.optimizer.zero_grad(set_to_none=True)
+        self._prepare_activation_compression(packs)
         results = []
         try:
             for index, data_pack_shards in enumerate(packs):
@@ -145,6 +160,7 @@ class TrainingManager:
         *,
         allow_step: bool,
         grad_scale: int,
+        compression_trial: _CompressionTrial | None = None,
     ) -> dict | None:
         """Run a single actor forward + backward microbatch."""
 
@@ -155,7 +171,11 @@ class TrainingManager:
         train_model = _actor_train_model(worker)
         train_model.train()
         data_pack = dict(data_pack_shards[ctx.dp_rank])
+        compressor = getattr(worker, "activation_compressor", None)
+        capture_state = None
         if "_jev_groups" in data_pack:
+            if compressor is not None:
+                raise RuntimeError("activation compression does not support the JEV decision training path")
             from types import SimpleNamespace
 
             from areno.api.backend.cuda.decision import backward_questions
@@ -237,7 +257,16 @@ class TrainingManager:
             report_training_event(
                 "forward_start", tokens=tokens.numel(), sequences=data_pack["train_cu_seqlens"].numel() - 1
             )
-            with routing_replay_context(train_meta):
+            # While active, the compressor encodes (or keeps) every tensor the
+            # actor forward saves for backward; backward unpacks transparently.
+            capture_ctx = nullcontext()
+            if compressor is not None:
+                capture_ctx = compressor.capture(
+                    model=train_model,
+                    override=None if compression_trial is None else compression_trial.override,
+                )
+            with routing_replay_context(train_meta), capture_ctx as captured_state:
+                capture_state = captured_state
                 out = train_model(**model_kwargs)
             if "_label_questions" in data_pack:
                 from areno.api.jev.labels.cuda import answer_logits
@@ -300,6 +329,23 @@ class TrainingManager:
             report_training_event("backward_start")
             (loss / max(grad_scale, 1)).backward()
             report_training_event("backward_end")
+            if compression_trial is not None:
+                # Calibration only reads gradients: snapshot them and clear the
+                # parameter slots so no accumulation or optimizer step follows.
+                # Keep snapshots on host memory: a full FP32 gradient map of a
+                # 0.6B model is ~2.4 GB, and holding the reference plus the
+                # current trial on an 8 GB card pushes calibration into CUDA
+                # host-memory fallback (orders of magnitude slower). Calibration
+                # error is a scalar ratio, so CPU copies are numerically
+                # equivalent and keep the GPU peak to one gradient map.
+                grads = {
+                    name: parameter.grad.detach().to("cpu", copy=True)
+                    for name, parameter in train_model.named_parameters()
+                    if parameter.grad is not None
+                }
+                for parameter in train_model.parameters():
+                    parameter.grad = None
+                return {"compression_grads": grads, "compression_capture": capture_state}
         stream_gradient_shards = bool(getattr(worker.optimizer, "stream_gradient_shards", False))
         if stream_gradient_shards:
             # AdamW4bit consumes each microbatch directly into compact BF16 DP
@@ -398,9 +444,130 @@ class TrainingManager:
                     multimodal_grad_metrics,
                     {"clipped_grad_norm": clipped_grad_norm} if clipped_grad_norm is not None else None,
                     optimizer_state_metrics,
+                    compressor.last_stats if compressor is not None and capture_state is not None else None,
                 ),
             }
         return None
+
+    # -- adaptive saved-activation compression -----------------------------
+    def _prepare_activation_compression(self, packs: list) -> None:
+        """Calibrate on the first step and periodically re-check the saved plan."""
+
+        compressor = getattr(self.worker, "activation_compressor", None)
+        if compressor is None or not packs:
+            return
+        step = int(self.worker._global_step)
+        if compressor.plan is None:
+            self._calibrate_activation_compression(packs, step)
+            return
+        interval = compressor.check_interval
+        if interval <= 0 or step - int(compressor.plan.step) < interval:
+            return
+        calibration_error, validation_error = self._measure_activation_compression(packs)
+        worst = max(calibration_error, validation_error if validation_error is not None else 0.0)
+        if worst <= compressor.error_budget:
+            compressor.plan.step = step
+            compressor.plan.calibration_error = calibration_error
+            compressor.plan.validation_error = validation_error
+            logger.info(
+                "actc recheck passed step=%d calibration_error=%.4f%% validation_error=%s",
+                step,
+                calibration_error * 100.0,
+                "n/a" if validation_error is None else f"{validation_error * 100.0:.4f}%",
+            )
+            return
+        logger.info(
+            "actc recheck exceeded budget step=%d error=%.4f%% budget=%.4f%%; recalibrating",
+            step,
+            worst * 100.0,
+            compressor.error_budget * 100.0,
+        )
+        self._calibrate_activation_compression(packs, step)
+
+    def _calibrate_activation_compression(self, packs: list, step: int) -> None:
+        if get_tp_context().world_size != 1:
+            raise RuntimeError("activation compression calibration requires a single GPU")
+        compressor = self.worker.activation_compressor
+        rng = self._compression_rng_snapshot()
+        try:
+            outcome = calibrate_plan(
+                compressor,
+                self._compression_trial_runner(packs[0], rng),
+                step=step,
+                run_holdout=self._compression_trial_runner(packs[1], rng) if len(packs) > 1 else None,
+                logger=logger.info,
+            )
+        finally:
+            self._compression_rng_restore(rng)
+        if outcome.skipped:
+            compressor.skipped_calibrations += 1
+            if compressor.skipped_calibrations <= 1:
+                # Keep the plan unset so the next step retries calibration on a
+                # fresh batch; training this step stays uncompressed.
+                compressor.plan = None
+                logger.info(
+                    "actc calibration skipped step=%d reason=zero_reference_gradients; retrying next step",
+                    step,
+                )
+            else:
+                # Two consecutive zero-gradient batches: stay uncompressed for
+                # now rather than paying for another calibration trial per step.
+                logger.info(
+                    "actc calibration skipped step=%d reason=zero_reference_gradients; staying uncompressed",
+                    step,
+                )
+            return
+        compressor.skipped_calibrations = 0
+        bits = outcome.plan.bits
+        logger.info(
+            "actc calibrated step=%d slots=%d compressed=%d rounds=%d calibration_error=%.4f%% validation_error=%s bits=%s outlier_divisors=%s",
+            step,
+            len(bits),
+            sum(1 for value in bits if value != 16),
+            outcome.rounds,
+            outcome.calibration_error * 100.0,
+            "n/a" if outcome.validation_error is None else f"{outcome.validation_error * 100.0:.4f}%",
+            bits,
+            outcome.plan.outlier_divisors,
+        )
+
+    def _measure_activation_compression(self, packs: list) -> tuple[float, float | None]:
+        compressor = self.worker.activation_compressor
+        rng = self._compression_rng_snapshot()
+        try:
+            return measure_plan_error(
+                compressor,
+                self._compression_trial_runner(packs[0], rng),
+                run_holdout=self._compression_trial_runner(packs[1], rng) if len(packs) > 1 else None,
+            )
+        finally:
+            self._compression_rng_restore(rng)
+
+    def _compression_trial_runner(self, data_pack_shards, rng):
+        """Return a callable running one identical-RNG trial through `_train_step`."""
+
+        def run(override):
+            self._compression_rng_restore(rng)
+            result = self._train_step(
+                data_pack_shards,
+                allow_step=False,
+                grad_scale=1,
+                compression_trial=_CompressionTrial(override),
+            )
+            return result["compression_grads"], result["compression_capture"]
+
+        return run
+
+    def _compression_rng_snapshot(self) -> dict:
+        state = {"cpu": torch.random.get_rng_state()}
+        if self.worker.device.type == "cuda":
+            state["cuda"] = torch.cuda.get_rng_state_all()
+        return state
+
+    def _compression_rng_restore(self, state: dict) -> None:
+        torch.random.set_rng_state(state["cpu"])
+        if "cuda" in state:
+            torch.cuda.set_rng_state_all(state["cuda"])
 
     def _lr_for_step(self, step: int) -> float:
         """Compute the actor learning rate for a given optimizer step."""

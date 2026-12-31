@@ -1,0 +1,234 @@
+[97m[1mAReno training config[0m
+
+[94m[1mAlgorithm[0m
+[90m[22m---------[0m
+  [90m[22mname            [0m  gspo
+  [90m[22mdefault_loss    [0m  gspo_loss_fn
+  [90m[22mrequires_rollout[0m  yes
+
+[94m[1mInputs[0m
+[90m[22m------[0m
+  [90m[22mckpt          [0m  /home/xiekai/models/qwen3_0.6b
+  [90m[22mdataset_path  [0m  /mnt/d/project/AReno/examples/activation_compression/acceptance/rl_smoke.jsonl
+  [90m[22mmodel_hub     [0m  modelscope
+  [90m[22mdataset_loader[0m  none
+  [90m[22mreward_fn     [0m  /mnt/d/project/AReno/examples/activation_compression/acceptance/reward_smoke.py
+  [90m[22mreward_ckpt   [0m  none
+  [90m[22magent_fn      [0m  none
+
+[94m[1mRuntime[0m
+[90m[22m-------[0m
+  [90m[22mworld_size  [0m  1
+  [90m[22mtp_size     [0m  1
+  [90m[22mdp_size     [0m  1
+  [90m[22mdevices     [0m  0
+  [90m[22mattn_backend[0m  native
+  [90m[22mthinking    [0m  tokenizer default
+
+[94m[1mRollout[0m
+[90m[22m-------[0m
+  [90m[22mbatch_size         [0m  2
+  [90m[22mmax_prompt_tokens  [0m  64
+  [90m[22mmax_new_tokens     [0m  16
+  [90m[22mmax_context_len    [0m  model limit
+  [90m[22mtopology           [0m  shared with train engine
+  [90m[22mpolicy_sync        [0m  shared weights
+  [90m[22mn_samples          [0m  2
+  [90m[22mmax_running_prompts[0m  4
+  [90m[22msampling           [0m  greedy=no, temperature=1.0, top_k=-1, top_p=1.0
+
+[94m[1mTraining[0m
+[90m[22m--------[0m
+  [90m[22mmax_steps                         [0m  14
+  [90m[22msequence_parallel                 [0m  no (model config; disabled for TP1)
+  [90m[22mactivation_checkpointing          [0m  yes
+  [90m[22mrecompute_modules                 [0m  all (legacy)
+  [90m[22mrecompute_layers                  [0m  all
+  [90m[22msft_output_recompute              [0m  existing schedule
+  [90m[22mmini_bs                           [0m  1
+  [90m[22mscore_micro_bs                    [0m  8
+  [90m[22mseed                              [0m  1
+  [90m[22mmlx_compile_train_step            [0m  yes
+  [90m[22mgradient_accumulation_steps       [0m  auto
+  [90m[22mqlora                             [0m  no
+  [90m[22mlora_rank                         [0m  disabled
+  [90m[22mlora_alpha                        [0m  n/a
+  [90m[22mlora_dropout                      [0m  n/a
+  [90m[22mlora_fa                           [0m  n/a
+  [90m[22mlora_target_modules               [0m  n/a
+  [90m[22mlora_adapter_path                 [0m  n/a
+  [90m[22moptimizer                         [0m  lr=1e-06, min_lr=1e-07, decay=cosine/1000, betas=(0.9, 0.999),
+                                      weight_decay=0.01, adam_8bit=no, adam_4bit=yes,
+                                      bias_correction=yes
+  [90m[22moptimizer_state_offload           [0m  none
+  [90m[22moptimizer_state_offload_dir       [0m  none
+  [90m[22moptimizer_state_offload_batch_size[0m  1
+  [90m[22mgrad_clip_norm                    [0m  1.0
+  [90m[22mclip_gradients                    [0m  yes
+  [90m[22mvalidation_dataset                [0m  none
+  [90m[22meval_interval                     [0m  disabled
+  [90m[22meval_batches                      [0m  all
+  [90m[22meval_before_step                  [0m  no
+  [90m[22mshuffle                           [0m  no
+
+[94m[1mOutputs[0m
+[90m[22m-------[0m
+  [90m[22msave_path      [0m  /home/xiekai/areno_runs/acceptance/gspo/s1_none/ckpt
+  [90m[22msave_interval  [0m  14
+  [90m[22mexport_gguf    [0m  none
+  [90m[22mgguf_file_type [0m  disabled
+  [90m[22mmetrics_log_dir[0m  /home/xiekai/areno_runs/acceptance/gspo/s1_none/metrics
+2026-12-25 13:23:34,935 INFO httpx: HTTP Request: HEAD https://s3.amazonaws.com/datasets.huggingface.co/datasets/datasets/json/json.py "HTTP/1.1 200 OK"
+loading checkpoint:   0%|          | 0/29 [00:00<?, ?stage/s]loading checkpoint:  41%|████▏     | 12/29 [00:00<00:00, 116.11stage/s]loading checkpoint:  83%|████████▎ | 24/29 [00:00<00:00, 114.60stage/s]loading checkpoint: 100%|██████████| 29/29 [00:00<00:00, 114.77stage/s]
+2026-12-25 13:23:41 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:178 - epoch=0 stage=epoch_start
+2026-12-25 13:23:41 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=0 step=0 role=policy stage=rollout_start
+/home/xiekai/areno-gpu-venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+2026-12-25 13:23:42 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.87
+2026-12-25 13:23:42 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=0 step=0 role=policy stage=rollout_end
+2026-12-25 13:23:42 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 0, "step": 0, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 1 plus 1?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 1 plus 1?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, the question is 1 plus 1. Hmm, I", "source_record": {"prompt": "Question: What is 1 plus 1?\nAnswer:", "solutions": ["2"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 16, 5519, 220, 16, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 279, 3405, 374, 220, 16, 5519, 220, 16, 13, 88190, 11, 358]}
+2026-12-25 13:23:42 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=0 step=0 metric=reward_mean value=0.098750
+2026-12-25 13:23:42 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=0 step=0 metric=rollout_logprob_mean value=-0.215491
+2026-12-25 13:23:42 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=0 step=0 role=policy stage=train_start
+2026-12-25 13:23:44 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.038148 total=3.388664
+2026-12-25 13:23:44 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=0 step=0 role=policy stage=train_end
+2026-12-25 13:23:44 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=0 step=0 train_stats={'loss': 0.0, 'policy_loss': 0.0, 'total_loss': 0.0, 'advantage_mean': 0.0, 'response_len': 16.0, 'rollout_logprobs_mean': -0.21549075841903687, 'train_logprobs_mean': -0.21549075841903687, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.99999444835209e-07, 'sequence_parallel': 0.0, 'grad_norm': 26.409212112426758, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 1.4872565949999625, 'step_train_time_s': 2.038435325000023, 'step_e2e_time_s': 3.5271790169999804, 'policy_train_wall_time_s': 2.0408962520000387}
+2026-12-25 13:23:44 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=0 step=1 role=policy stage=rollout_start
+2026-12-25 13:23:45 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.80
+2026-12-25 13:23:45 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=0 step=1 role=policy stage=rollout_end
+2026-12-25 13:23:45 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 0, "step": 1, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 3 plus 3?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 3 plus 3?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, the question is 3 plus 3. Let me see", "source_record": {"prompt": "Question: What is 3 plus 3?\nAnswer:", "solutions": ["6"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 18, 5519, 220, 18, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 279, 3405, 374, 220, 18, 5519, 220, 18, 13, 6771, 752, 1490]}
+2026-12-25 13:23:45 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=0 step=1 metric=reward_mean value=0.086250
+2026-12-25 13:23:45 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=0 step=1 metric=rollout_logprob_mean value=-0.318519
+2026-12-25 13:23:45 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=0 step=1 role=policy stage=train_start
+2026-12-25 13:23:48 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.333013 total=3.083211
+2026-12-25 13:23:48 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=0 step=1 role=policy stage=train_end
+2026-12-25 13:23:48 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=0 step=1 train_stats={'loss': 5.960464477539063e-08, 'policy_loss': 5.960464477539063e-08, 'total_loss': 5.960464477539063e-08, 'advantage_mean': -5.960464477539063e-08, 'response_len': 16.0, 'rollout_logprobs_mean': -0.31851908564567566, 'train_logprobs_mean': -0.31851908564567566, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.999961138519425e-07, 'sequence_parallel': 0.0, 'grad_norm': 24.25670051574707, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 0.8967664919999834, 'step_train_time_s': 2.3335764009999593, 'step_e2e_time_s': 3.232260473999986, 'policy_train_wall_time_s': 2.3360741669999925}
+2026-12-25 13:23:48 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=0 step=2 role=policy stage=rollout_start
+2026-12-25 13:23:48 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.80
+2026-12-25 13:23:49 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=0 step=2 role=policy stage=rollout_end
+2026-12-25 13:23:49 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 0, "step": 2, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 5 plus 5?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 5 plus 5?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, so I need to find out what 5 plus 5", "source_record": {"prompt": "Question: What is 5 plus 5?\nAnswer:", "solutions": ["10"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 20, 5519, 220, 20, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 773, 358, 1184, 311, 1477, 700, 1128, 220, 20, 5519, 220, 20]}
+2026-12-25 13:23:49 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=0 step=2 metric=reward_mean value=0.083750
+2026-12-25 13:23:49 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=0 step=2 metric=rollout_logprob_mean value=-0.298521
+2026-12-25 13:23:49 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=0 step=2 role=policy stage=train_start
+2026-12-25 13:23:51 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.585665 total=3.481956
+2026-12-25 13:23:51 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=0 step=2 role=policy stage=train_end
+2026-12-25 13:23:51 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=0 step=2 train_stats={'loss': 0.0, 'policy_loss': 0.0, 'total_loss': 0.0, 'advantage_mean': 0.0, 'response_len': 16.0, 'rollout_logprobs_mean': -0.2985214293003082, 'train_logprobs_mean': -0.2985214293003082, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.99988341588703e-07, 'sequence_parallel': 0.0, 'grad_norm': 33.31938934326172, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 1.0544249790000322, 'step_train_time_s': 2.586051700999974, 'step_e2e_time_s': 3.6420349769999802, 'policy_train_wall_time_s': 2.5898804109999674}
+2026-12-25 13:23:51 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=0 step=3 role=policy stage=rollout_start
+2026-12-25 13:23:52 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.80
+2026-12-25 13:23:52 INFO areno.engine.inference inference.py:966 - rollout decode progress: dp=0/1 active=4 cuda_graph=True tokens_per_second=18.0
+2026-12-25 13:23:52 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=0 step=3 role=policy stage=rollout_end
+2026-12-25 13:23:52 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 0, "step": 3, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 7 plus 7?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 7 plus 7?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, so the question is 7 plus 7. Let me", "source_record": {"prompt": "Question: What is 7 plus 7?\nAnswer:", "solutions": ["14"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 22, 5519, 220, 22, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 773, 279, 3405, 374, 220, 22, 5519, 220, 22, 13, 6771, 752]}
+2026-12-25 13:23:52 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=0 step=3 metric=reward_mean value=0.091250
+2026-12-25 13:23:52 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=0 step=3 metric=rollout_logprob_mean value=-0.299712
+2026-12-25 13:23:52 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=0 step=3 role=policy stage=train_start
+2026-12-25 13:23:55 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=3.124217 total=4.020482
+2026-12-25 13:23:55 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=0 step=3 role=policy stage=train_end
+2026-12-25 13:23:55 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=0 step=3 train_stats={'loss': -1.1920928955078125e-07, 'policy_loss': -1.1920928955078125e-07, 'total_loss': -1.1920928955078125e-07, 'advantage_mean': 1.1920928955078125e-07, 'response_len': 16.0, 'rollout_logprobs_mean': -0.29971179366111755, 'train_logprobs_mean': -0.29971179366111755, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.999761281221997e-07, 'sequence_parallel': 0.0, 'grad_norm': 33.65550231933594, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 1.0696101170000247, 'step_train_time_s': 3.1244799800000465, 'step_e2e_time_s': 4.196388009999964, 'policy_train_wall_time_s': 3.1268136740000045}
+2026-12-25 13:23:55 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=0 step=4 role=policy stage=rollout_start
+2026-12-25 13:23:56 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.80
+2026-12-25 13:23:57 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=0 step=4 role=policy stage=rollout_end
+2026-12-25 13:23:57 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 0, "step": 4, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 9 plus 9?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 9 plus 9?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, the question is asking, \"What is 9 plus ", "source_record": {"prompt": "Question: What is 9 plus 9?\nAnswer:", "solutions": ["18"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 24, 5519, 220, 24, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 279, 3405, 374, 10161, 11, 330, 3838, 374, 220, 24, 5519, 220]}
+2026-12-25 13:23:57 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=0 step=4 metric=reward_mean value=0.087500
+2026-12-25 13:23:57 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=0 step=4 metric=rollout_logprob_mean value=-0.249132
+2026-12-25 13:23:57 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=0 step=4 role=policy stage=train_start
+2026-12-25 13:23:59 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.433103 total=3.568477
+2026-12-25 13:23:59 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=0 step=4 role=policy stage=train_end
+2026-12-25 13:23:59 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=0 step=4 train_stats={'loss': 2.980232238769531e-07, 'policy_loss': 2.980232238769531e-07, 'total_loss': 2.980232238769531e-07, 'advantage_mean': -2.980232238769531e-07, 'response_len': 16.0, 'rollout_logprobs_mean': -0.2491317093372345, 'train_logprobs_mean': -0.2491317093372345, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.999594735729746e-07, 'sequence_parallel': 0.0, 'grad_norm': 39.12535858154297, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 1.2778554319999103, 'step_train_time_s': 2.4335614949999353, 'step_e2e_time_s': 3.713229962000014, 'policy_train_wall_time_s': 2.4358254480000596}
+2026-12-25 13:23:59 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=0 step=5 role=policy stage=rollout_start
+2026-12-25 13:24:00 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.80
+2026-12-25 13:24:00 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=0 step=5 role=policy stage=rollout_end
+2026-12-25 13:24:00 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 0, "step": 5, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 11 plus 11?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 11 plus 11?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, so the question is asking, \"What is 11", "source_record": {"prompt": "Question: What is 11 plus 11?\nAnswer:", "solutions": ["22"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 16, 16, 5519, 220, 16, 16, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 773, 279, 3405, 374, 10161, 11, 330, 3838, 374, 220, 16, 16]}
+2026-12-25 13:24:00 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=0 step=5 metric=reward_mean value=0.098750
+2026-12-25 13:24:00 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=0 step=5 metric=rollout_logprob_mean value=-0.255758
+2026-12-25 13:24:00 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=0 step=5 role=policy stage=train_start
+2026-12-25 13:24:04 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=3.116666 total=4.250483
+2026-12-25 13:24:04 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=0 step=5 role=policy stage=train_end
+2026-12-25 13:24:04 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=0 step=5 train_stats={'loss': 0.0, 'policy_loss': 0.0, 'total_loss': 0.0, 'advantage_mean': 0.0, 'response_len': 16.0, 'rollout_logprobs_mean': -0.2557583451271057, 'train_logprobs_mean': -0.2557583451271057, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.999383781054014e-07, 'sequence_parallel': 0.0, 'grad_norm': 36.672828674316406, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 1.2838543289999507, 'step_train_time_s': 3.116950029999998, 'step_e2e_time_s': 4.4021830199999386, 'policy_train_wall_time_s': 3.1196004230000653}
+2026-12-25 13:24:04 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=0 step=6 role=policy stage=rollout_start
+2026-12-25 13:24:04 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.80
+2026-12-25 13:24:04 INFO areno.engine.inference inference.py:966 - rollout decode progress: dp=0/1 active=0 cuda_graph=True tokens_per_second=14.4
+2026-12-25 13:24:05 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=0 step=6 role=policy stage=rollout_end
+2026-12-25 13:24:05 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 0, "step": 6, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 13 plus 13?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 13 plus 13?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, the problem here is 13 plus 13.", "source_record": {"prompt": "Question: What is 13 plus 13?\nAnswer:", "solutions": ["26"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 16, 18, 5519, 220, 16, 18, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 279, 3491, 1588, 374, 220, 16, 18, 5519, 220, 16, 18, 13]}
+2026-12-25 13:24:05 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=0 step=6 metric=reward_mean value=0.108750
+2026-12-25 13:24:05 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=0 step=6 metric=rollout_logprob_mean value=-0.331227
+2026-12-25 13:24:05 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=0 step=6 role=policy stage=train_start
+2026-12-25 13:24:08 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=3.273787 total=4.354490
+2026-12-25 13:24:08 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=0 step=6 role=policy stage=train_end
+2026-12-25 13:24:08 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=0 step=6 train_stats={'loss': 0.0, 'policy_loss': 0.0, 'total_loss': 0.0, 'advantage_mean': 0.0, 'response_len': 16.0, 'rollout_logprobs_mean': -0.33122724294662476, 'train_logprobs_mean': -0.33122724294662476, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.999128419276839e-07, 'sequence_parallel': 0.0, 'grad_norm': 33.525291442871094, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 1.2291486789999908, 'step_train_time_s': 3.2742822819999446, 'step_e2e_time_s': 4.504826754000078, 'policy_train_wall_time_s': 3.2802109880000216}
+2026-12-25 13:24:08 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=0 step=7 role=policy stage=rollout_start
+2026-12-25 13:24:09 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.80
+2026-12-25 13:24:09 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=0 step=7 role=policy stage=rollout_end
+2026-12-25 13:24:09 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 0, "step": 7, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 15 plus 15?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 15 plus 15?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, so the question is asking what 15 plus 1", "source_record": {"prompt": "Question: What is 15 plus 15?\nAnswer:", "solutions": ["30"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 16, 20, 5519, 220, 16, 20, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 773, 279, 3405, 374, 10161, 1128, 220, 16, 20, 5519, 220, 16]}
+2026-12-25 13:24:09 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=0 step=7 metric=reward_mean value=0.081250
+2026-12-25 13:24:09 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=0 step=7 metric=rollout_logprob_mean value=-0.352176
+2026-12-25 13:24:09 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=0 step=7 role=policy stage=train_start
+2026-12-25 13:24:12 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.863922 total=4.107117
+2026-12-25 13:24:12 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=0 step=7 role=policy stage=train_end
+2026-12-25 13:24:12 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=0 step=7 train_stats={'loss': -7.450580596923828e-08, 'policy_loss': -7.450580596923828e-08, 'total_loss': -7.450580596923828e-08, 'advantage_mean': 7.450580596923828e-08, 'response_len': 16.0, 'rollout_logprobs_mean': -0.35217612981796265, 'train_logprobs_mean': -0.35217612981796265, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.998828652918534e-07, 'sequence_parallel': 0.0, 'grad_norm': 42.12607955932617, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 1.4339874459999464, 'step_train_time_s': 2.864213970999913, 'step_e2e_time_s': 4.299515402999987, 'policy_train_wall_time_s': 2.8672088460000396}
+2026-12-25 13:24:12 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:281 - epoch=0 stage=epoch_end
+2026-12-25 13:24:12 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:178 - epoch=1 stage=epoch_start
+2026-12-25 13:24:12 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=1 step=8 role=policy stage=rollout_start
+2026-12-25 13:24:13 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.80
+2026-12-25 13:24:14 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=1 step=8 role=policy stage=rollout_end
+2026-12-25 13:24:14 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 1, "step": 8, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 1 plus 1?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 1 plus 1?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, so the question is \"What is 1 plus 1", "source_record": {"prompt": "Question: What is 1 plus 1?\nAnswer:", "solutions": ["2"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 16, 5519, 220, 16, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 773, 279, 3405, 374, 330, 3838, 374, 220, 16, 5519, 220, 16]}
+2026-12-25 13:24:14 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=1 step=8 metric=reward_mean value=0.098750
+2026-12-25 13:24:14 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=1 step=8 metric=rollout_logprob_mean value=-0.159331
+2026-12-25 13:24:14 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=1 step=8 role=policy stage=train_start
+2026-12-25 13:24:16 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.557504 total=3.577504
+2026-12-25 13:24:16 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=1 step=8 role=policy stage=train_end
+2026-12-25 13:24:16 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=1 step=8 train_stats={'loss': -4.023313522338867e-07, 'policy_loss': -4.023313522338867e-07, 'total_loss': -4.023313522338867e-07, 'advantage_mean': 4.023313522338867e-07, 'response_len': 16.0, 'rollout_logprobs_mean': -0.15933120250701904, 'train_logprobs_mean': -0.15933120250701904, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.998484484937676e-07, 'sequence_parallel': 0.0, 'grad_norm': 18.033931732177734, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 1.176410809999993, 'step_train_time_s': 2.5580168989999947, 'step_e2e_time_s': 3.7357260429999997, 'policy_train_wall_time_s': 2.560896349000018}
+2026-12-25 13:24:16 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=1 step=9 role=policy stage=rollout_start
+2026-12-25 13:24:16 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.80
+2026-12-25 13:24:16 INFO areno.engine.inference inference.py:966 - rollout decode progress: dp=0/1 active=0 cuda_graph=True tokens_per_second=14.4
+2026-12-25 13:24:17 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=1 step=9 role=policy stage=rollout_end
+2026-12-25 13:24:17 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 1, "step": 9, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 3 plus 3?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 3 plus 3?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, the user is asking what 3 plus 3 is.", "source_record": {"prompt": "Question: What is 3 plus 3?\nAnswer:", "solutions": ["6"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 18, 5519, 220, 18, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 279, 1196, 374, 10161, 1128, 220, 18, 5519, 220, 18, 374, 13]}
+2026-12-25 13:24:17 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=1 step=9 metric=reward_mean value=0.100000
+2026-12-25 13:24:17 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=1 step=9 metric=rollout_logprob_mean value=-0.180260
+2026-12-25 13:24:17 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=1 step=9 role=policy stage=train_start
+2026-12-25 13:24:20 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.209990 total=3.320812
+2026-12-25 13:24:20 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=1 step=9 role=policy stage=train_end
+2026-12-25 13:24:20 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=1 step=9 train_stats={'loss': -3.129243850708008e-07, 'policy_loss': -3.129243850708008e-07, 'total_loss': -3.129243850708008e-07, 'advantage_mean': 3.129243850708008e-07, 'response_len': 16.0, 'rollout_logprobs_mean': -0.18026044964790344, 'train_logprobs_mean': -0.18026044964790344, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.998095918731062e-07, 'sequence_parallel': 0.0, 'grad_norm': 12.736883163452148, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 1.2673956319999888, 'step_train_time_s': 2.2102723660000265, 'step_e2e_time_s': 3.478933775000087, 'policy_train_wall_time_s': 2.2131387900000163}
+2026-12-25 13:24:20 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=1 step=10 role=policy stage=rollout_start
+2026-12-25 13:24:20 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.80
+2026-12-25 13:24:21 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=1 step=10 role=policy stage=rollout_end
+2026-12-25 13:24:21 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 1, "step": 10, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 5 plus 5?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 5 plus 5?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, so the question is asking, \"What is 5 plus", "source_record": {"prompt": "Question: What is 5 plus 5?\nAnswer:", "solutions": ["10"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 20, 5519, 220, 20, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 773, 279, 3405, 374, 10161, 11, 330, 3838, 374, 220, 20, 5519]}
+2026-12-25 13:24:21 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=1 step=10 metric=reward_mean value=0.072500
+2026-12-25 13:24:21 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=1 step=10 metric=rollout_logprob_mean value=-0.186410
+2026-12-25 13:24:21 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=1 step=10 role=policy stage=train_start
+2026-12-25 13:24:23 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.097554 total=3.076825
+2026-12-25 13:24:23 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=1 step=10 role=policy stage=train_end
+2026-12-25 13:24:23 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=1 step=10 train_stats={'loss': -2.086162567138672e-07, 'policy_loss': -2.086162567138672e-07, 'total_loss': -2.086162567138672e-07, 'advantage_mean': 2.086162567138672e-07, 'response_len': 16.0, 'rollout_logprobs_mean': -0.18640998005867004, 'train_logprobs_mean': -0.18640998005867004, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.997662958133689e-07, 'sequence_parallel': 0.0, 'grad_norm': 20.62997817993164, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 1.1299238550000155, 'step_train_time_s': 2.0980509629999915, 'step_e2e_time_s': 3.2292249419999735, 'policy_train_wall_time_s': 2.100628580000034}
+2026-12-25 13:24:23 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=1 step=11 role=policy stage=rollout_start
+2026-12-25 13:24:23 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.80
+2026-12-25 13:24:24 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=1 step=11 role=policy stage=rollout_end
+2026-12-25 13:24:24 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 1, "step": 11, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 7 plus 7?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 7 plus 7?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, so I need to figure out what 7 plus 7", "source_record": {"prompt": "Question: What is 7 plus 7?\nAnswer:", "solutions": ["14"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 22, 5519, 220, 22, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 773, 358, 1184, 311, 7071, 700, 1128, 220, 22, 5519, 220, 22]}
+2026-12-25 13:24:24 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=1 step=11 metric=reward_mean value=0.092500
+2026-12-25 13:24:24 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=1 step=11 metric=rollout_logprob_mean value=-0.202888
+2026-12-25 13:24:24 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=1 step=11 role=policy stage=train_start
+2026-12-25 13:24:28 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=3.359740 total=4.552060
+2026-12-25 13:24:28 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=1 step=11 role=policy stage=train_end
+2026-12-25 13:24:28 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=1 step=11 train_stats={'loss': -7.450580596923828e-07, 'policy_loss': -7.450580596923828e-07, 'total_loss': -7.450580596923828e-07, 'advantage_mean': 7.450580596923828e-07, 'response_len': 16.0, 'rollout_logprobs_mean': -0.20288753509521484, 'train_logprobs_mean': -0.20288753509521484, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.997185607418695e-07, 'sequence_parallel': 0.0, 'grad_norm': 23.678525924682617, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 1.3667971049999323, 'step_train_time_s': 3.360107993999918, 'step_e2e_time_s': 4.728960101999974, 'policy_train_wall_time_s': 3.363017781000053}
+2026-12-25 13:24:28 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=1 step=12 role=policy stage=rollout_start
+2026-12-25 13:24:28 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.80
+2026-12-25 13:24:28 INFO areno.engine.inference inference.py:966 - rollout decode progress: dp=0/1 active=0 cuda_graph=True tokens_per_second=15.7
+2026-12-25 13:24:29 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=1 step=12 role=policy stage=rollout_end
+2026-12-25 13:24:29 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 1, "step": 12, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 9 plus 9?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 9 plus 9?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, so the question is asking what is 9 plus 9", "source_record": {"prompt": "Question: What is 9 plus 9?\nAnswer:", "solutions": ["18"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 24, 5519, 220, 24, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 773, 279, 3405, 374, 10161, 1128, 374, 220, 24, 5519, 220, 24]}
+2026-12-25 13:24:29 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=1 step=12 metric=reward_mean value=0.073750
+2026-12-25 13:24:29 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=1 step=12 metric=rollout_logprob_mean value=-0.335107
+2026-12-25 13:24:29 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=1 step=12 role=policy stage=train_start
+2026-12-25 13:24:31 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.165945 total=3.173076
+2026-12-25 13:24:31 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=1 step=12 role=policy stage=train_end
+2026-12-25 13:24:31 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=1 step=12 train_stats={'loss': -1.9371509552001953e-07, 'policy_loss': -1.9371509552001953e-07, 'total_loss': -1.9371509552001953e-07, 'advantage_mean': 1.9371509552001953e-07, 'response_len': 16.0, 'rollout_logprobs_mean': -0.33510661125183105, 'train_logprobs_mean': -0.33510661125183105, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.996663871297346e-07, 'sequence_parallel': 0.0, 'grad_norm': 28.15106964111328, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 1.1615298460000076, 'step_train_time_s': 2.1662458539999534, 'step_e2e_time_s': 3.3292016939999485, 'policy_train_wall_time_s': 2.1700223819999565}
+2026-12-25 13:24:31 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=1 step=13 role=policy stage=rollout_start
+2026-12-25 13:24:31 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.80
+2026-12-25 13:24:32 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=1 step=13 role=policy stage=rollout_end
+2026-12-25 13:24:32 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 1, "step": 13, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 11 plus 11?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 11 plus 11?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, so the question is \"What is 11 plus ", "source_record": {"prompt": "Question: What is 11 plus 11?\nAnswer:", "solutions": ["22"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 16, 16, 5519, 220, 16, 16, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 773, 279, 3405, 374, 330, 3838, 374, 220, 16, 16, 5519, 220]}
+2026-12-25 13:24:32 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=1 step=13 metric=reward_mean value=0.098750
+2026-12-25 13:24:32 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=1 step=13 metric=rollout_logprob_mean value=-0.168300
+2026-12-25 13:24:32 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=1 step=13 role=policy stage=train_start
+2026-12-25 13:24:34 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=1.981715 total=2.836662
+2026-12-25 13:24:34 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=1 step=13 role=policy stage=train_end
+2026-12-25 13:24:34 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=1 step=13 train_stats={'loss': -2.5331974029541016e-07, 'policy_loss': -2.5331974029541016e-07, 'total_loss': -2.5331974029541016e-07, 'advantage_mean': 2.5331974029541016e-07, 'response_len': 16.0, 'rollout_logprobs_mean': -0.16830024123191833, 'train_logprobs_mean': -0.16830024123191833, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.99609775491896e-07, 'sequence_parallel': 0.0, 'grad_norm': 24.27931022644043, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 1.0094673609999063, 'step_train_time_s': 1.9820096440000725, 'step_e2e_time_s': 2.9927629559999787, 'policy_train_wall_time_s': 1.984163996999996}
+2026-12-25 13:24:34 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:994 - epoch=1 step=13 stage=save_checkpoint_start path=/home/xiekai/areno_runs/acceptance/gspo/s1_none/ckpt/step_000014
+2026-12-25 13:24:35 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:999 - epoch=1 step=13 stage=save_checkpoint_end path=/home/xiekai/areno_runs/acceptance/gspo/s1_none/ckpt/step_000014
+2026-12-25 13:24:35 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:278 - epoch=1 step=14 stage=max_steps_reached

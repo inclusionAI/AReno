@@ -1,0 +1,176 @@
+[97m[1mAReno training config[0m
+
+[94m[1mAlgorithm[0m
+[90m[22m---------[0m
+  [90m[22mname            [0m  sft
+  [90m[22mdefault_loss    [0m  sft_loss_fn
+  [90m[22mrequires_rollout[0m  no
+
+[94m[1mInputs[0m
+[90m[22m------[0m
+  [90m[22mckpt          [0m  /home/xiekai/models/qwen3_0.6b
+  [90m[22mdataset_path  [0m  /home/xiekai/areno_runs/data/sft_quality_train48.jsonl
+  [90m[22mmodel_hub     [0m  modelscope
+  [90m[22mdataset_loader[0m  examples/sft/alpaca/dataset_loader.py
+  [90m[22mreward_fn     [0m  n/a
+  [90m[22mreward_ckpt   [0m  none
+  [90m[22magent_fn      [0m  none
+
+[94m[1mRuntime[0m
+[90m[22m-------[0m
+  [90m[22mworld_size  [0m  1
+  [90m[22mtp_size     [0m  1
+  [90m[22mdp_size     [0m  1
+  [90m[22mdevices     [0m  0
+  [90m[22mattn_backend[0m  native
+  [90m[22mthinking    [0m  tokenizer default
+
+[94m[1mRollout[0m
+[90m[22m-------[0m
+  [90m[22mbatch_size         [0m  2
+  [90m[22mmax_prompt_tokens  [0m  128
+  [90m[22mmax_new_tokens     [0m  64
+  [90m[22mmax_context_len    [0m  model limit
+  [90m[22mn_samples          [0m  n/a
+  [90m[22mmax_running_prompts[0m  n/a
+  [90m[22msampling           [0m  n/a
+
+[94m[1mTraining[0m
+[90m[22m--------[0m
+  [90m[22mmax_steps                         [0m  14
+  [90m[22msequence_parallel                 [0m  no (model config; disabled for TP1)
+  [90m[22mactivation_checkpointing          [0m  yes
+  [90m[22mrecompute_modules                 [0m  all (legacy)
+  [90m[22mrecompute_layers                  [0m  all
+  [90m[22msft_output_recompute              [0m  existing schedule
+  [90m[22mmini_bs                           [0m  1
+  [90m[22mscore_micro_bs                    [0m  8
+  [90m[22mseed                              [0m  0
+  [90m[22mmlx_compile_train_step            [0m  yes
+  [90m[22mgradient_accumulation_steps       [0m  auto
+  [90m[22mqlora                             [0m  no
+  [90m[22mlora_rank                         [0m  disabled
+  [90m[22mlora_alpha                        [0m  n/a
+  [90m[22mlora_dropout                      [0m  n/a
+  [90m[22mlora_fa                           [0m  n/a
+  [90m[22mlora_target_modules               [0m  n/a
+  [90m[22mlora_adapter_path                 [0m  n/a
+  [90m[22moptimizer                         [0m  lr=1e-06, min_lr=1e-07, decay=cosine/1000, betas=(0.9, 0.999),
+                                      weight_decay=0.01, adam_8bit=no, adam_4bit=yes,
+                                      bias_correction=yes
+  [90m[22moptimizer_state_offload           [0m  none
+  [90m[22moptimizer_state_offload_dir       [0m  none
+  [90m[22moptimizer_state_offload_batch_size[0m  1
+  [90m[22mgrad_clip_norm                    [0m  1.0
+  [90m[22mclip_gradients                    [0m  yes
+  [90m[22mvalidation_dataset                [0m  /home/xiekai/areno_runs/data/sft_quality_val16.jsonl
+  [90m[22meval_interval                     [0m  7
+  [90m[22meval_batches                      [0m  8
+  [90m[22meval_before_step                  [0m  no
+  [90m[22mshuffle                           [0m  yes
+
+[94m[1mOutputs[0m
+[90m[22m-------[0m
+  [90m[22msave_path      [0m  /home/xiekai/areno_runs/ablation/s0_fixed64/ckpt
+  [90m[22msave_interval  [0m  14
+  [90m[22mexport_gguf    [0m  none
+  [90m[22mgguf_file_type [0m  disabled
+  [90m[22mmetrics_log_dir[0m  /home/xiekai/areno_runs/ablation/s0_fixed64/metrics
+2026-12-25 14:05:43,236 INFO httpx: HTTP Request: HEAD https://s3.amazonaws.com/datasets.huggingface.co/datasets/datasets/json/json.py "HTTP/1.1 200 OK"
+2026-12-25 14:05:43,569 INFO httpx: HTTP Request: HEAD https://s3.amazonaws.com/datasets.huggingface.co/datasets/datasets/json/json.py "HTTP/1.1 200 OK"
+loading checkpoint:   0%|          | 0/29 [00:00<?, ?stage/s]loading checkpoint:  17%|█▋        | 5/29 [00:00<00:00, 47.87stage/s]loading checkpoint:  34%|███▍      | 10/29 [00:00<00:00, 48.82stage/s]loading checkpoint:  55%|█████▌    | 16/29 [00:00<00:00, 51.26stage/s]loading checkpoint:  76%|███████▌  | 22/29 [00:00<00:00, 52.11stage/s]loading checkpoint:  97%|█████████▋| 28/29 [00:00<00:00, 50.64stage/s]loading checkpoint: 100%|██████████| 29/29 [00:00<00:00, 51.44stage/s]
+2026-12-25 14:05:51 INFO areno.api.trainers.sft.SFTTrainer sft.py:75 - epoch=0 stage=epoch_start
+2026-12-25 14:05:51 INFO areno.api.trainers.sft.SFTTrainer sft.py:87 - epoch=0 step=0 role=policy stage=train_start rows=2
+/home/xiekai/areno-gpu-venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+2026-12-25 14:05:59 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=0 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=0.2242% 4bit/64=2.4204% 2bit/64=12.0311%
+2026-12-25 14:06:04 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=1 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=0.3085% 4bit/64=3.3310% 2bit/64=14.3863%
+2026-12-25 14:06:08 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=2 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=0.3044% 4bit/64=3.3064% 2bit/64=135.4575%
+2026-12-25 14:06:12 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=3 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=0.4600% 4bit/64=4.8434% 2bit/64=20.7016%
+2026-12-25 14:06:16 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=4 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=0.5042% 4bit/64=4.8304% 2bit/64=19.2038%
+2026-12-25 14:06:20 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=5 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=0.5654% 4bit/64=4.9547% 2bit/64=19.4931%
+2026-12-25 14:06:23 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=6 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=0.6821% 4bit/64=5.1602% 2bit/64=21.9673%
+2026-12-25 14:06:27 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=7 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=0.6423% 4bit/64=4.9685% 2bit/64=20.4916%
+2026-12-25 14:06:31 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=8 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=0.7124% 4bit/64=5.4302% 2bit/64=22.1097%
+2026-12-25 14:06:35 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=9 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=0.7434% 4bit/64=4.8144% 2bit/64=23.1103%
+2026-12-25 14:06:39 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=10 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=0.7947% 4bit/64=4.8982% 2bit/64=21.1160%
+2026-12-25 14:06:43 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=11 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=0.8204% 4bit/64=4.5974% 2bit/64=23.3724%
+2026-12-25 14:06:47 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=12 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=0.9032% 4bit/64=5.3427% 2bit/64=24.9198%
+2026-12-25 14:06:51 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=13 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=0.9890% 4bit/64=5.0408% 2bit/64=24.3838%
+2026-12-25 14:06:54 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=14 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=0.9545% 4bit/64=5.4810% 2bit/64=28.6605%
+2026-12-25 14:06:58 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=15 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=1.1156% 4bit/64=6.8016% 2bit/64=30.0594%
+2026-12-25 14:07:02 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=16 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=1.1184% 4bit/64=6.5743% 2bit/64=27.3068%
+2026-12-25 14:07:06 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=17 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=1.2550% 4bit/64=8.9060% 2bit/64=36.8921%
+2026-12-25 14:07:10 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=18 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=1.3260% 4bit/64=10.7481% 2bit/64=43.7881%
+2026-12-25 14:07:14 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=19 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=1.3271% 4bit/64=6.7137% 2bit/64=30.3148%
+2026-12-25 14:07:18 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=20 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=1.2762% 4bit/64=9.1184% 2bit/64=31.9950%
+2026-12-25 14:07:22 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=21 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=1.4384% 4bit/64=11.2560% 2bit/64=40.5923%
+2026-12-25 14:07:25 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=22 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=1.4631% 4bit/64=7.3154% 2bit/64=27.2137%
+2026-12-25 14:07:29 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=23 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=1.5667% 4bit/64=7.3719% 2bit/64=25.5592%
+2026-12-25 14:07:33 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=24 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=1.6281% 4bit/64=9.4142% 2bit/64=30.6858%
+2026-12-25 14:07:37 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=25 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=1.4566% 4bit/64=7.1517% 2bit/64=36.4923%
+2026-12-25 14:07:41 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=26 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=1.4774% 4bit/64=7.4013% 2bit/64=25.5816%
+2026-12-25 14:07:45 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=27 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=1.6613% 4bit/64=6.9585% 2bit/64=31.1813%
+2026-12-25 14:07:49 INFO areno.engine.training activation_compression.py:934 - actc sensitivity slot=28 shape=(1, 26, 1024) dtype=bfloat16 8bit/64=1.4255% 4bit/64=3.0446% 2bit/64=13.8644%
+2026-12-25 14:07:52 INFO areno.engine.training activation_compression.py:934 - actc calibration round=1 budget=1.0000% calibration_error=0.7524% validation_error=0.7492% bits=[8, 8, 8, 8, 8, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16] outlier_divisors=[64, 64, 64, 64, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+2026-12-25 14:07:53 INFO areno.engine.training training.py:522 - actc calibrated step=0 slots=29 compressed=5 rounds=1 calibration_error=0.7524% validation_error=0.7492% bits=[8, 8, 8, 8, 8, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16] outlier_divisors=[64, 64, 64, 64, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+2026-12-25 14:07:55 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=124.235010 total=124.235071
+2026-12-25 14:07:55 INFO areno.api.trainers.sft.SFTTrainer sft.py:104 - epoch=0 step=0 role=policy stage=train_end rows=2
+2026-12-25 14:07:55 INFO areno.api.trainers.sft.SFTTrainer sft.py:106 - epoch=0 step=0 train_stats={'loss': 10.81520938873291, 'sft_loss': 10.81520938873291, 'sft_target_tokens': 4.0, 'sft_logprob_mean': -10.81520938873291, 'lr': 9.99998889670418e-07, 'sequence_parallel': 0.0, 'actc_slots': 29.0, 'actc_slots_compressed': 5.0, 'actc_raw_bytes': 1484800.0, 'actc_stored_bytes': 1377120.0, 'actc_codes_bytes': 128000.0, 'actc_scale_bytes': 16000.0, 'actc_outlier_bytes': 4320.0, 'actc_workspace_bytes': 512000.0, 'actc_offloaded_bytes': 1325920.0, 'actc_ratio': 0.9274787936560567, 'grad_norm': 492.88995361328125, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'step_rollout_time_s': 0.0, 'step_train_time_s': 124.23543262599998, 'step_e2e_time_s': 124.23543536900002, 'policy_train_wall_time_s': 124.239709457}
+2026-12-25 14:07:55 INFO areno.api.trainers.sft.SFTTrainer sft.py:87 - epoch=0 step=1 role=policy stage=train_start rows=2
+2026-12-25 14:07:57 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=1.786829 total=1.786853
+2026-12-25 14:07:57 INFO areno.api.trainers.sft.SFTTrainer sft.py:104 - epoch=0 step=1 role=policy stage=train_end rows=2
+2026-12-25 14:07:57 INFO areno.api.trainers.sft.SFTTrainer sft.py:106 - epoch=0 step=1 train_stats={'loss': 11.191047191619873, 'sft_loss': 11.191047191619873, 'sft_target_tokens': 4.0, 'sft_logprob_mean': -11.191047191619873, 'lr': 9.999944483630488e-07, 'sequence_parallel': 0.0, 'actc_slots': 29.0, 'actc_slots_compressed': 5.0, 'actc_raw_bytes': 1544192.0, 'actc_stored_bytes': 1432192.0, 'actc_codes_bytes': 133120.0, 'actc_scale_bytes': 16640.0, 'actc_outlier_bytes': 4480.0, 'actc_workspace_bytes': 532480.0, 'actc_offloaded_bytes': 1378944.0, 'actc_ratio': 0.9274701591511937, 'grad_norm': 498.463134765625, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'step_rollout_time_s': 0.0, 'step_train_time_s': 1.7870725070000049, 'step_e2e_time_s': 1.7870745359999773, 'policy_train_wall_time_s': 1.7900676940000153}
+2026-12-25 14:07:57 INFO areno.api.trainers.sft.SFTTrainer sft.py:87 - epoch=0 step=2 role=policy stage=train_start rows=2
+2026-12-25 14:08:00 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.927543 total=2.927564
+2026-12-25 14:08:00 INFO areno.api.trainers.sft.SFTTrainer sft.py:104 - epoch=0 step=2 role=policy stage=train_end rows=2
+2026-12-25 14:08:00 INFO areno.api.trainers.sft.SFTTrainer sft.py:106 - epoch=0 step=2 train_stats={'loss': 11.016383171081543, 'sft_loss': 11.016383171081543, 'sft_target_tokens': 4.0, 'sft_logprob_mean': -11.016383171081543, 'lr': 9.999855657921446e-07, 'sequence_parallel': 0.0, 'actc_slots': 29.0, 'actc_slots_compressed': 5.0, 'actc_raw_bytes': 1544192.0, 'actc_stored_bytes': 1432192.0, 'actc_codes_bytes': 133120.0, 'actc_scale_bytes': 16640.0, 'actc_outlier_bytes': 4480.0, 'actc_workspace_bytes': 532480.0, 'actc_offloaded_bytes': 1378944.0, 'actc_ratio': 0.9274701591511937, 'grad_norm': 515.3300170898438, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'step_rollout_time_s': 0.0, 'step_train_time_s': 2.927738602999966, 'step_e2e_time_s': 2.9277394110000046, 'policy_train_wall_time_s': 2.92994592499997}
+2026-12-25 14:08:00 INFO areno.api.trainers.sft.SFTTrainer sft.py:87 - epoch=0 step=3 role=policy stage=train_start rows=2
+2026-12-25 14:08:02 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.112254 total=2.112274
+2026-12-25 14:08:02 INFO areno.api.trainers.sft.SFTTrainer sft.py:104 - epoch=0 step=3 role=policy stage=train_end rows=2
+2026-12-25 14:08:02 INFO areno.api.trainers.sft.SFTTrainer sft.py:106 - epoch=0 step=3 train_stats={'loss': 10.66968822479248, 'sft_loss': 10.66968822479248, 'sft_target_tokens': 4.0, 'sft_logprob_mean': -10.66968822479248, 'lr': 9.999722420453722e-07, 'sequence_parallel': 0.0, 'actc_slots': 29.0, 'actc_slots_compressed': 5.0, 'actc_raw_bytes': 1544192.0, 'actc_stored_bytes': 1432192.0, 'actc_codes_bytes': 133120.0, 'actc_scale_bytes': 16640.0, 'actc_outlier_bytes': 4480.0, 'actc_workspace_bytes': 532480.0, 'actc_offloaded_bytes': 1378944.0, 'actc_ratio': 0.9274701591511937, 'grad_norm': 469.4132995605469, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'step_rollout_time_s': 0.0, 'step_train_time_s': 2.112476926999989, 'step_e2e_time_s': 2.1124779579999995, 'policy_train_wall_time_s': 2.115671149000036}
+2026-12-25 14:08:02 INFO areno.api.trainers.sft.SFTTrainer sft.py:87 - epoch=0 step=4 role=policy stage=train_start rows=2
+2026-12-25 14:08:05 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.778277 total=2.778298
+2026-12-25 14:08:05 INFO areno.api.trainers.sft.SFTTrainer sft.py:104 - epoch=0 step=4 role=policy stage=train_end rows=2
+2026-12-25 14:08:05 INFO areno.api.trainers.sft.SFTTrainer sft.py:106 - epoch=0 step=4 train_stats={'loss': 10.104360580444336, 'sft_loss': 10.104360580444336, 'sft_target_tokens': 4.0, 'sft_logprob_mean': -10.104360580444336, 'lr': 9.999544772542322e-07, 'sequence_parallel': 0.0, 'actc_slots': 29.0, 'actc_slots_compressed': 5.0, 'actc_raw_bytes': 1484800.0, 'actc_stored_bytes': 1377120.0, 'actc_codes_bytes': 128000.0, 'actc_scale_bytes': 16000.0, 'actc_outlier_bytes': 4320.0, 'actc_workspace_bytes': 512000.0, 'actc_offloaded_bytes': 1325920.0, 'actc_ratio': 0.9274787936560567, 'grad_norm': 498.9894714355469, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'step_rollout_time_s': 0.0, 'step_train_time_s': 2.778482490999977, 'step_e2e_time_s': 2.7784835900000076, 'policy_train_wall_time_s': 2.7813629639999817}
+2026-12-25 14:08:05 INFO areno.api.trainers.sft.SFTTrainer sft.py:87 - epoch=0 step=5 role=policy stage=train_start rows=2
+2026-12-25 14:08:07 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=1.876178 total=1.876199
+2026-12-25 14:08:07 INFO areno.api.trainers.sft.SFTTrainer sft.py:104 - epoch=0 step=5 role=policy stage=train_end rows=2
+2026-12-25 14:08:07 INFO areno.api.trainers.sft.SFTTrainer sft.py:106 - epoch=0 step=5 train_stats={'loss': 10.311951160430908, 'sft_loss': 10.311951160430908, 'sft_target_tokens': 4.0, 'sft_logprob_mean': -10.311951160430908, 'lr': 9.999322715940556e-07, 'sequence_parallel': 0.0, 'actc_slots': 29.0, 'actc_slots_compressed': 5.0, 'actc_raw_bytes': 1544192.0, 'actc_stored_bytes': 1432192.0, 'actc_codes_bytes': 133120.0, 'actc_scale_bytes': 16640.0, 'actc_outlier_bytes': 4480.0, 'actc_workspace_bytes': 532480.0, 'actc_offloaded_bytes': 1378944.0, 'actc_ratio': 0.9274701591511937, 'grad_norm': 486.3909606933594, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'step_rollout_time_s': 0.0, 'step_train_time_s': 1.8763805150000508, 'step_e2e_time_s': 1.8763812669999993, 'policy_train_wall_time_s': 1.878566878000015}
+2026-12-25 14:08:07 INFO areno.api.trainers.sft.SFTTrainer sft.py:87 - epoch=0 step=6 role=policy stage=train_start rows=2
+2026-12-25 14:08:10 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=3.060311 total=3.060331
+2026-12-25 14:08:10 INFO areno.api.trainers.sft.SFTTrainer sft.py:104 - epoch=0 step=6 role=policy stage=train_end rows=2
+2026-12-25 14:08:10 INFO areno.api.trainers.sft.SFTTrainer sft.py:106 - epoch=0 step=6 train_stats={'loss': 10.708137512207031, 'sft_loss': 10.708137512207031, 'sft_target_tokens': 4.0, 'sft_logprob_mean': -10.708137512207031, 'lr': 9.999056252840035e-07, 'sequence_parallel': 0.0, 'actc_slots': 29.0, 'actc_slots_compressed': 5.0, 'actc_raw_bytes': 1544192.0, 'actc_stored_bytes': 1432192.0, 'actc_codes_bytes': 133120.0, 'actc_scale_bytes': 16640.0, 'actc_outlier_bytes': 4480.0, 'actc_workspace_bytes': 532480.0, 'actc_offloaded_bytes': 1378944.0, 'actc_ratio': 0.9274701591511937, 'grad_norm': 522.5635986328125, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'step_rollout_time_s': 0.0, 'step_train_time_s': 3.0605039380000107, 'step_e2e_time_s': 3.060504729999991, 'policy_train_wall_time_s': 3.064094888999989}
+2026-12-25 14:08:15 INFO areno.api.trainers.sft.SFTTrainer sft.py:213 - epoch=0 step=7 validation_stats={'loss': 7.955592360677598, 'target_tokens': 79, 'batches': 8, 'elapsed_s': 5.573045725999975}
+2026-12-25 14:08:15 INFO areno.api.trainers.sft.SFTTrainer sft.py:87 - epoch=0 step=7 role=policy stage=train_start rows=2
+2026-12-25 14:08:18 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.696753 total=2.696774
+2026-12-25 14:08:18 INFO areno.api.trainers.sft.SFTTrainer sft.py:104 - epoch=0 step=7 role=policy stage=train_end rows=2
+2026-12-25 14:08:18 INFO areno.api.trainers.sft.SFTTrainer sft.py:106 - epoch=0 step=7 train_stats={'loss': 11.720703601837158, 'sft_loss': 11.720703601837158, 'sft_target_tokens': 3.5, 'sft_logprob_mean': -11.720703601837158, 'lr': 9.998745385870638e-07, 'sequence_parallel': 0.0, 'actc_slots': 29.0, 'actc_slots_compressed': 5.0, 'actc_raw_bytes': 1455104.0, 'actc_stored_bytes': 1349584.0, 'actc_codes_bytes': 125440.0, 'actc_scale_bytes': 15680.0, 'actc_outlier_bytes': 4240.0, 'actc_workspace_bytes': 501760.0, 'actc_offloaded_bytes': 1299408.0, 'actc_ratio': 0.9274836740283705, 'grad_norm': 561.2775268554688, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'step_rollout_time_s': 0.0, 'step_train_time_s': 2.696966128999975, 'step_e2e_time_s': 2.6969669700000054, 'policy_train_wall_time_s': 2.6999550970000428}
+2026-12-25 14:08:18 INFO areno.api.trainers.sft.SFTTrainer sft.py:87 - epoch=0 step=8 role=policy stage=train_start rows=2
+2026-12-25 14:08:19 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=1.442873 total=1.442906
+2026-12-25 14:08:19 INFO areno.api.trainers.sft.SFTTrainer sft.py:104 - epoch=0 step=8 role=policy stage=train_end rows=2
+2026-12-25 14:08:19 INFO areno.api.trainers.sft.SFTTrainer sft.py:106 - epoch=0 step=8 train_stats={'loss': 10.40250825881958, 'sft_loss': 10.40250825881958, 'sft_target_tokens': 4.0, 'sft_logprob_mean': -10.40250825881958, 'lr': 9.998390118100501e-07, 'sequence_parallel': 0.0, 'actc_slots': 29.0, 'actc_slots_compressed': 5.0, 'actc_raw_bytes': 1544192.0, 'actc_stored_bytes': 1432192.0, 'actc_codes_bytes': 133120.0, 'actc_scale_bytes': 16640.0, 'actc_outlier_bytes': 4480.0, 'actc_workspace_bytes': 532480.0, 'actc_offloaded_bytes': 1378944.0, 'actc_ratio': 0.9274701591511937, 'grad_norm': 507.3922119140625, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'step_rollout_time_s': 0.0, 'step_train_time_s': 1.4432268299999578, 'step_e2e_time_s': 1.4432282989999976, 'policy_train_wall_time_s': 1.445829659000026}
+2026-12-25 14:08:19 INFO areno.api.trainers.sft.SFTTrainer sft.py:87 - epoch=0 step=9 role=policy stage=train_start rows=2
+2026-12-25 14:08:22 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.651964 total=2.651985
+2026-12-25 14:08:22 INFO areno.api.trainers.sft.SFTTrainer sft.py:104 - epoch=0 step=9 role=policy stage=train_end rows=2
+2026-12-25 14:08:22 INFO areno.api.trainers.sft.SFTTrainer sft.py:106 - epoch=0 step=9 train_stats={'loss': 10.120821475982666, 'sft_loss': 10.120821475982666, 'sft_target_tokens': 4.0, 'sft_logprob_mean': -10.120821475982666, 'lr': 9.997990453035973e-07, 'sequence_parallel': 0.0, 'actc_slots': 29.0, 'actc_slots_compressed': 5.0, 'actc_raw_bytes': 1544192.0, 'actc_stored_bytes': 1432192.0, 'actc_codes_bytes': 133120.0, 'actc_scale_bytes': 16640.0, 'actc_outlier_bytes': 4480.0, 'actc_workspace_bytes': 532480.0, 'actc_offloaded_bytes': 1378944.0, 'actc_ratio': 0.9274701591511937, 'grad_norm': 515.4552001953125, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'step_rollout_time_s': 0.0, 'step_train_time_s': 2.6522042870000178, 'step_e2e_time_s': 2.6522054359999743, 'policy_train_wall_time_s': 2.654835028999969}
+2026-12-25 14:08:22 INFO areno.api.trainers.sft.SFTTrainer sft.py:87 - epoch=0 step=10 role=policy stage=train_start rows=2
+2026-12-25 14:08:24 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.471446 total=2.471468
+2026-12-25 14:08:24 INFO areno.api.trainers.sft.SFTTrainer sft.py:104 - epoch=0 step=10 role=policy stage=train_end rows=2
+2026-12-25 14:08:24 INFO areno.api.trainers.sft.SFTTrainer sft.py:106 - epoch=0 step=10 train_stats={'loss': 9.879662990570068, 'sft_loss': 9.879662990570068, 'sft_target_tokens': 4.0, 'sft_logprob_mean': -9.879662990570068, 'lr': 9.997546394621586e-07, 'sequence_parallel': 0.0, 'actc_slots': 29.0, 'actc_slots_compressed': 5.0, 'actc_raw_bytes': 1544192.0, 'actc_stored_bytes': 1432192.0, 'actc_codes_bytes': 133120.0, 'actc_scale_bytes': 16640.0, 'actc_outlier_bytes': 4480.0, 'actc_workspace_bytes': 532480.0, 'actc_offloaded_bytes': 1378944.0, 'actc_ratio': 0.9274701591511937, 'grad_norm': 517.3994140625, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'step_rollout_time_s': 0.0, 'step_train_time_s': 2.471627619000003, 'step_e2e_time_s': 2.471628350000003, 'policy_train_wall_time_s': 2.4748261720000073}
+2026-12-25 14:08:24 INFO areno.api.trainers.sft.SFTTrainer sft.py:87 - epoch=0 step=11 role=policy stage=train_start rows=2
+2026-12-25 14:08:26 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=1.533342 total=1.533363
+2026-12-25 14:08:26 INFO areno.api.trainers.sft.SFTTrainer sft.py:104 - epoch=0 step=11 role=policy stage=train_end rows=2
+2026-12-25 14:08:26 INFO areno.api.trainers.sft.SFTTrainer sft.py:106 - epoch=0 step=11 train_stats={'loss': 9.668203830718994, 'sft_loss': 9.668203830718994, 'sft_target_tokens': 4.0, 'sft_logprob_mean': -9.668203830718994, 'lr': 9.997057947240014e-07, 'sequence_parallel': 0.0, 'actc_slots': 29.0, 'actc_slots_compressed': 5.0, 'actc_raw_bytes': 1544192.0, 'actc_stored_bytes': 1432192.0, 'actc_codes_bytes': 133120.0, 'actc_scale_bytes': 16640.0, 'actc_outlier_bytes': 4480.0, 'actc_workspace_bytes': 532480.0, 'actc_offloaded_bytes': 1378944.0, 'actc_ratio': 0.9274701591511937, 'grad_norm': 467.0363464355469, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'step_rollout_time_s': 0.0, 'step_train_time_s': 1.5335342700000183, 'step_e2e_time_s': 1.5335354860000052, 'policy_train_wall_time_s': 1.5366423950000012}
+2026-12-25 14:08:26 INFO areno.api.trainers.sft.SFTTrainer sft.py:87 - epoch=0 step=12 role=policy stage=train_start rows=2
+2026-12-25 14:08:29 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.636936 total=2.636957
+2026-12-25 14:08:29 INFO areno.api.trainers.sft.SFTTrainer sft.py:104 - epoch=0 step=12 role=policy stage=train_end rows=2
+2026-12-25 14:08:29 INFO areno.api.trainers.sft.SFTTrainer sft.py:106 - epoch=0 step=12 train_stats={'loss': 9.609081268310547, 'sft_loss': 9.609081268310547, 'sft_target_tokens': 4.0, 'sft_logprob_mean': -9.609081268310547, 'lr': 9.99652511571204e-07, 'sequence_parallel': 0.0, 'actc_slots': 29.0, 'actc_slots_compressed': 5.0, 'actc_raw_bytes': 1484800.0, 'actc_stored_bytes': 1377120.0, 'actc_codes_bytes': 128000.0, 'actc_scale_bytes': 16000.0, 'actc_outlier_bytes': 4320.0, 'actc_workspace_bytes': 512000.0, 'actc_offloaded_bytes': 1325920.0, 'actc_ratio': 0.9274787936560567, 'grad_norm': 528.952880859375, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'step_rollout_time_s': 0.0, 'step_train_time_s': 2.6371536760000254, 'step_e2e_time_s': 2.637154831000032, 'policy_train_wall_time_s': 2.6397101459999703}
+2026-12-25 14:08:29 INFO areno.api.trainers.sft.SFTTrainer sft.py:87 - epoch=0 step=13 role=policy stage=train_start rows=2
+2026-12-25 14:08:31 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.644365 total=2.644386
+2026-12-25 14:08:31 INFO areno.api.trainers.sft.SFTTrainer sft.py:104 - epoch=0 step=13 role=policy stage=train_end rows=2
+2026-12-25 14:08:31 INFO areno.api.trainers.sft.SFTTrainer sft.py:106 - epoch=0 step=13 train_stats={'loss': 9.618150234222412, 'sft_loss': 9.618150234222412, 'sft_target_tokens': 4.0, 'sft_logprob_mean': -9.618150234222412, 'lr': 9.995947905296494e-07, 'sequence_parallel': 0.0, 'actc_slots': 29.0, 'actc_slots_compressed': 5.0, 'actc_raw_bytes': 1544192.0, 'actc_stored_bytes': 1432192.0, 'actc_codes_bytes': 133120.0, 'actc_scale_bytes': 16640.0, 'actc_outlier_bytes': 4480.0, 'actc_workspace_bytes': 532480.0, 'actc_offloaded_bytes': 1378944.0, 'actc_ratio': 0.9274701591511937, 'grad_norm': 497.69873046875, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'step_rollout_time_s': 0.0, 'step_train_time_s': 2.6445585249999795, 'step_e2e_time_s': 2.64455929799999, 'policy_train_wall_time_s': 2.6476478729999826}
+2026-12-25 14:08:37 INFO areno.api.trainers.sft.SFTTrainer sft.py:213 - epoch=0 step=14 validation_stats={'loss': 7.383990130847013, 'target_tokens': 79, 'batches': 8, 'elapsed_s': 5.418697277000035}
+2026-12-25 14:08:37 INFO areno.api.trainers.sft.SFTTrainer sft.py:221 - epoch=0 step=13 stage=save_checkpoint_start path=/home/xiekai/areno_runs/ablation/s0_fixed64/ckpt/step_000014
+2026-12-25 14:08:38 INFO areno.api.trainers.sft.SFTTrainer sft.py:224 - epoch=0 step=13 stage=save_checkpoint_end path=/home/xiekai/areno_runs/ablation/s0_fixed64/ckpt/step_000014
+2026-12-25 14:08:38 INFO areno.api.trainers.sft.SFTTrainer sft.py:112 - epoch=0 step=14 stage=max_steps_reached

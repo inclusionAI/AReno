@@ -9,6 +9,7 @@ import torch
 from torch import nn
 
 from areno.engine.parallel.collectives import is_sequence_parallel_active
+from areno.engine.runtime.activation_compression import capturing, offload_region
 from areno.engine.runtime.metadata import TrainMeta
 
 
@@ -40,5 +41,9 @@ def decoder_activation_offload(
         if setting is None and legacy_bailing_v3:
             setting = os.getenv("ARENO_BAILING_OFFLOAD_ACTIVATIONS")
         if setting in (None, "1"):
+            # A compression capture owns saved-tensor hooks itself; save_on_cpu
+            # would shadow it, so the capture performs the host offload instead.
+            if capturing():
+                return offload_region()
             return torch.autograd.graph.save_on_cpu()
     return nullcontext()

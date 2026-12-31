@@ -1,0 +1,107 @@
+[97m[1mAReno training config[0m
+
+[94m[1mAlgorithm[0m
+[90m[22m---------[0m
+  [90m[22mname            [0m  gspo
+  [90m[22mdefault_loss    [0m  gspo_loss_fn
+  [90m[22mrequires_rollout[0m  yes
+
+[94m[1mInputs[0m
+[90m[22m------[0m
+  [90m[22mckpt          [0m  /home/xiekai/areno_runs/acceptance/gspo/s0_none/ckpt/step_000014
+  [90m[22mdataset_path  [0m  /mnt/d/project/AReno/examples/activation_compression/acceptance/rl_smoke.jsonl
+  [90m[22mmodel_hub     [0m  modelscope
+  [90m[22mdataset_loader[0m  none
+  [90m[22mreward_fn     [0m  /mnt/d/project/AReno/examples/activation_compression/acceptance/reward_smoke.py
+  [90m[22mreward_ckpt   [0m  none
+  [90m[22magent_fn      [0m  none
+
+[94m[1mRuntime[0m
+[90m[22m-------[0m
+  [90m[22mworld_size  [0m  1
+  [90m[22mtp_size     [0m  1
+  [90m[22mdp_size     [0m  1
+  [90m[22mdevices     [0m  0
+  [90m[22mattn_backend[0m  native
+  [90m[22mthinking    [0m  tokenizer default
+
+[94m[1mRollout[0m
+[90m[22m-------[0m
+  [90m[22mbatch_size         [0m  2
+  [90m[22mmax_prompt_tokens  [0m  64
+  [90m[22mmax_new_tokens     [0m  16
+  [90m[22mmax_context_len    [0m  model limit
+  [90m[22mtopology           [0m  shared with train engine
+  [90m[22mpolicy_sync        [0m  shared weights
+  [90m[22mn_samples          [0m  2
+  [90m[22mmax_running_prompts[0m  4
+  [90m[22msampling           [0m  greedy=no, temperature=1.0, top_k=-1, top_p=1.0
+
+[94m[1mTraining[0m
+[90m[22m--------[0m
+  [90m[22mmax_steps                         [0m  2
+  [90m[22msequence_parallel                 [0m  no (model config; disabled for TP1)
+  [90m[22mactivation_checkpointing          [0m  yes
+  [90m[22mrecompute_modules                 [0m  all (legacy)
+  [90m[22mrecompute_layers                  [0m  all
+  [90m[22msft_output_recompute              [0m  existing schedule
+  [90m[22mmini_bs                           [0m  1
+  [90m[22mscore_micro_bs                    [0m  8
+  [90m[22mseed                              [0m  0
+  [90m[22mmlx_compile_train_step            [0m  yes
+  [90m[22mgradient_accumulation_steps       [0m  auto
+  [90m[22mqlora                             [0m  no
+  [90m[22mlora_rank                         [0m  disabled
+  [90m[22mlora_alpha                        [0m  n/a
+  [90m[22mlora_dropout                      [0m  n/a
+  [90m[22mlora_fa                           [0m  n/a
+  [90m[22mlora_target_modules               [0m  n/a
+  [90m[22mlora_adapter_path                 [0m  n/a
+  [90m[22moptimizer                         [0m  lr=1e-06, min_lr=1e-07, decay=cosine/1000, betas=(0.9, 0.999),
+                                      weight_decay=0.01, adam_8bit=no, adam_4bit=yes,
+                                      bias_correction=yes
+  [90m[22moptimizer_state_offload           [0m  none
+  [90m[22moptimizer_state_offload_dir       [0m  none
+  [90m[22moptimizer_state_offload_batch_size[0m  1
+  [90m[22mgrad_clip_norm                    [0m  1.0
+  [90m[22mclip_gradients                    [0m  yes
+  [90m[22mvalidation_dataset                [0m  none
+  [90m[22meval_interval                     [0m  disabled
+  [90m[22meval_batches                      [0m  all
+  [90m[22meval_before_step                  [0m  no
+  [90m[22mshuffle                           [0m  no
+
+[94m[1mOutputs[0m
+[90m[22m-------[0m
+  [90m[22msave_path      [0m  none
+  [90m[22msave_interval  [0m  100
+  [90m[22mexport_gguf    [0m  none
+  [90m[22mgguf_file_type [0m  disabled
+  [90m[22mmetrics_log_dir[0m  /home/xiekai/areno_runs/acceptance/gspo_resume/s0_none/metrics
+[33m[1mWARNING[0m: no checkpoint output path configured (--save-path); checkpoints will not be saved.
+2026-12-25 13:32:02,035 INFO httpx: HTTP Request: HEAD https://s3.amazonaws.com/datasets.huggingface.co/datasets/datasets/json/json.py "HTTP/1.1 200 OK"
+loading checkpoint:   0%|          | 0/29 [00:00<?, ?stage/s]loading checkpoint:  21%|██        | 6/29 [00:00<00:00, 51.54stage/s]loading checkpoint:  41%|████▏     | 12/29 [00:00<00:00, 44.75stage/s]loading checkpoint:  59%|█████▊    | 17/29 [00:00<00:00, 42.95stage/s]loading checkpoint:  76%|███████▌  | 22/29 [00:00<00:00, 41.89stage/s]loading checkpoint:  93%|█████████▎| 27/29 [00:00<00:00, 42.37stage/s]loading checkpoint: 100%|██████████| 29/29 [00:00<00:00, 43.37stage/s]
+2026-12-25 13:32:09 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:178 - epoch=0 stage=epoch_start
+2026-12-25 13:32:09 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=0 step=0 role=policy stage=rollout_start
+/home/xiekai/areno-gpu-venv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+2026-12-25 13:32:10 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.87
+2026-12-25 13:32:11 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=0 step=0 role=policy stage=rollout_end
+2026-12-25 13:32:11 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 0, "step": 0, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 1 plus 1?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 1 plus 1?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, so the user is asking \"What is 1 plus ", "source_record": {"prompt": "Question: What is 1 plus 1?\nAnswer:", "solutions": ["2"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 16, 5519, 220, 16, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 773, 279, 1196, 374, 10161, 330, 3838, 374, 220, 16, 5519, 220]}
+2026-12-25 13:32:11 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=0 step=0 metric=reward_mean value=0.092500
+2026-12-25 13:32:11 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=0 step=0 metric=rollout_logprob_mean value=-0.284619
+2026-12-25 13:32:11 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=0 step=0 role=policy stage=train_start
+2026-12-25 13:32:13 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.557157 total=4.184746
+2026-12-25 13:32:13 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=0 step=0 role=policy stage=train_end
+2026-12-25 13:32:13 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=0 step=0 train_stats={'loss': -1.4901161193847656e-07, 'policy_loss': -1.4901161193847656e-07, 'total_loss': -1.4901161193847656e-07, 'advantage_mean': 1.4901161193847656e-07, 'response_len': 16.0, 'rollout_logprobs_mean': -0.28461888432502747, 'train_logprobs_mean': -0.28461888432502747, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.99999444835209e-07, 'sequence_parallel': 0.0, 'grad_norm': 26.838823318481445, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 1.7994346529999348, 'step_train_time_s': 2.557747160999952, 'step_e2e_time_s': 4.3587510320001, 'policy_train_wall_time_s': 2.5609916139999314}
+2026-12-25 13:32:13 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:188 - epoch=0 step=1 role=policy stage=rollout_start
+2026-12-25 13:32:14 INFO areno.engine.inference inference.py:1732 - decode CUDA graphs ready: decode=3 verify=0 draft=0 skipped_buckets=0 free_gib=2.80
+2026-12-25 13:32:14 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:204 - epoch=0 step=1 role=policy stage=rollout_end
+2026-12-25 13:32:14 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:861 - rollout_completion={"kind": "rollout", "epoch": 0, "step": 1, "prompt_idx": 0, "sample_idx": 0, "prompt": "Question: What is 3 plus 3?\nAnswer:", "decoded_prompt": "<|im_start|>user\nQuestion: What is 3 plus 3?\nAnswer:<|im_end|>\n<|im_start|>assistant\n", "completion": "<think>\nOkay, the user is asking, \"What is 3 plus ", "source_record": {"prompt": "Question: What is 3 plus 3?\nAnswer:", "solutions": ["6"]}, "prompt_tokens": [151644, 872, 198, 14582, 25, 3555, 374, 220, 18, 5519, 220, 18, 5267, 16141, 25, 151645, 198, 151644, 77091, 198], "response_tokens": [151667, 198, 32313, 11, 279, 1196, 374, 10161, 11, 330, 3838, 374, 220, 18, 5519, 220]}
+2026-12-25 13:32:14 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:215 - epoch=0 step=1 metric=reward_mean value=0.102500
+2026-12-25 13:32:14 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:220 - epoch=0 step=1 metric=rollout_logprob_mean value=-0.190396
+2026-12-25 13:32:14 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:251 - epoch=0 step=1 role=policy stage=train_start
+2026-12-25 13:32:17 INFO areno.api.backend.cuda.backend backend.py:619 - time rollout=0.000000 train=2.878897 total=3.720255
+2026-12-25 13:32:17 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:265 - epoch=0 step=1 role=policy stage=train_end
+2026-12-25 13:32:17 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:274 - epoch=0 step=1 train_stats={'loss': -4.023313522338867e-07, 'policy_loss': -4.023313522338867e-07, 'total_loss': -4.023313522338867e-07, 'advantage_mean': 4.023313522338867e-07, 'response_len': 16.0, 'rollout_logprobs_mean': -0.19039586186408997, 'train_logprobs_mean': -0.19039586186408997, 'logp_diff_mean': 0.0, 'logp_abs_diff_mean': 0.0, 'lr': 9.999961138519425e-07, 'sequence_parallel': 0.0, 'grad_norm': 26.24599266052246, 'clipped_grad_norm': 1.0, 'adam4_quantized_state_bytes': 375848960.0, 'adam4_scale_metadata_bytes': 26893312.0, 'adam4_total_bytes': 402742272.0, 'ratio_mean': 1.0, 'ratio_std': 0.0, 'step_rollout_time_s': 1.0184658069999841, 'step_train_time_s': 2.879233969000097, 'step_e2e_time_s': 3.8994605289999527, 'policy_train_wall_time_s': 2.8820485220001046}
+2026-12-25 13:32:17 INFO areno.api.trainers.policy_only.PolicyOnlyTrainer policy_only.py:278 - epoch=0 step=2 stage=max_steps_reached

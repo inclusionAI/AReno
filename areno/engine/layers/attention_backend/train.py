@@ -34,6 +34,7 @@ from areno.engine.layers.attention_backend.common import (
     require_flash_attention_supported,
     use_native_attention,
 )
+from areno.engine.runtime.activation_compression import saved_uncompressed
 from areno.engine.runtime.metadata import TrainMeta
 
 _SDPA_MATH_QUERY_CHUNK = 512
@@ -73,6 +74,20 @@ class FlashAttnTrainAttentionBackend(TrainAttentionBackend):
         self.fixed_native_tiles = fixed_native_tiles
 
     def forward(
+        self,
+        q: torch.Tensor,
+        k: torch.Tensor,
+        v: torch.Tensor,
+        meta: TrainMeta | None,
+        window_size: tuple[int, int] | None = None,
+        softmax_scale: float | None = None,
+    ) -> torch.Tensor:
+        # Attention kernels save their own q/k/v/out for a bespoke backward;
+        # activation compression must leave those exact copies alone.
+        with saved_uncompressed():
+            return self._forward(q, k, v, meta, window_size=window_size, softmax_scale=softmax_scale)
+
+    def _forward(
         self,
         q: torch.Tensor,
         k: torch.Tensor,

@@ -1,0 +1,271 @@
+{
+  "calibration_error": 0.00836415282247561,
+  "error_budget": 0.01,
+  "rounds": 1,
+  "slots": [
+    {
+      "bits": 8,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 8,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 8,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 8,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 8,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    },
+    {
+      "bits": 16,
+      "dtype": "bfloat16",
+      "shape": [
+        1,
+        36,
+        1024
+      ]
+    }
+  ],
+  "step": 0,
+  "validation_error": 0.008315935654022798,
+  "version": 1
+}

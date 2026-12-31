@@ -1,0 +1,14 @@
+start 2026-12-25T05:19:00Z
+gspo seed=0 mode=none rc=0
+gspo seed=0 mode=adaptive rc=0
+gspo seed=1 mode=none rc=0
+gspo seed=1 mode=adaptive rc=0
+gspo seed=2 mode=none rc=0
+gspo seed=2 mode=adaptive rc=0
+gspo_resume mode=none rc=0
+gspo_resume mode=adaptive rc=0
+sft_resume_src mode=none rc=0
+sft_resume mode=none rc=0
+sft_resume_src mode=adaptive rc=0
+sft_resume mode=adaptive rc=0
+ALL_DONE 2026-12-25T05:37:26Z
